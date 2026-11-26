@@ -57,11 +57,17 @@ internal fun ReaderIllustrationViewer(url: String, imageLoader: ImageLoader, bac
                     SubcomposeAsyncImageContent()
                 }
             })
-        ReaderTapLayer(false, {}, {}, {}, {}, {}, width, zoomPanEnabled = true,
-            panOffsetX = zoom.offsetX, panOffsetY = zoom.offsetY, panMaxX = bounds.maxX, panMaxY = bounds.maxY,
-            onPan = { x, y -> onZoom(zoom.copy(offsetX = x, offsetY = y)) },
-            onDoubleTap = { point -> onZoom(zoom.withDoubleTapZoom(point, 1f, width, height, ReaderZoomPanState())) },
-            onTransform = { scale, pan, focal -> onZoom(zoom.withTransform(scale, pan, focal, 1f, width, height)) })
+        ReaderTapLayer(
+            ReaderGestureConfig(
+                rightToLeft = false,
+                turnVisualDistancePx = width,
+                zoomPanEnabled = true,
+                panOffsetX = zoom.offsetX, panOffsetY = zoom.offsetY, panMaxX = bounds.maxX, panMaxY = bounds.maxY,
+                onPan = { x, y -> onZoom(zoom.copy(offsetX = x, offsetY = y)) },
+                onDoubleTap = { point -> onZoom(zoom.withDoubleTapZoom(point, 1f, width, height, ReaderZoomPanState())) },
+                onTransform = { scale, pan, focal -> onZoom(zoom.withTransform(scale, pan, focal, 1f, width, height)) }
+            )
+        )
         FilledIconButton(onClick = onClose,
             colors = IconButtonDefaults.filledIconButtonColors(containerColor = background.copy(alpha = .92f), contentColor = foreground),
             modifier = Modifier.align(Alignment.TopEnd).safeDrawingPadding().padding(8.dp)) {

@@ -66,6 +66,7 @@ import li.mof.kamigura.reader.internal.ReaderChapterBoundaryScreen
 import li.mof.kamigura.reader.internal.ReaderChapterEntry
 import li.mof.kamigura.reader.internal.ReaderChapterNeighbors
 import li.mof.kamigura.reader.internal.ReaderKeyEffect
+import li.mof.kamigura.reader.internal.ReaderGestureConfig
 import li.mof.kamigura.reader.internal.ReaderTapLayer
 import li.mof.kamigura.reader.internal.ReaderBookmarkState
 import li.mof.kamigura.reader.internal.readerCanManageBookmarks
@@ -437,55 +438,57 @@ internal fun NovelReaderScreen(
         AndroidView(factory = { view }, modifier = Modifier.fillMaxSize())
         previousFrame?.let { Image(it, contentDescription = null, modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Fit) }
         ReaderTapLayer(
-            rightToLeft = rightToLeft,
-            onNextSpread = { turn(1) }, onPreviousSpread = { turn(-1) },
-            onNextSingle = { turn(1) }, onPreviousSingle = { turn(-1) },
-            onCenterTap = { if (illustration == null && boundary == null && !chapterSwitching && !closing) menu = !menu },
-            onDoubleTap = { point -> pendingIllustrationZoom = ReaderZoomPanState(); openIllustration(point) },
-            onTransform = { scale, pan, focal ->
-                if (illustration != null) {
-                    illustrationZoom = illustrationZoom.withTransform(scale, pan, focal, 1f,
-                        constraints.maxWidth.toFloat(), constraints.maxHeight.toFloat())
-                } else {
-                    if (!illustrationLookup) pendingIllustrationZoom = ReaderZoomPanState()
-                    pendingIllustrationZoom = pendingIllustrationZoom.withTransform(scale, pan, focal, 1f,
-                        constraints.maxWidth.toFloat(), constraints.maxHeight.toFloat())
-                    openIllustration(focal)
-                }
-            },
-            interceptTap = intercept@ { tap, fallback ->
-                // With the menu open, the centre closes it; side taps reach turn(), which ignores them.
-                if (menu) return@intercept fallback()
-                if (illustration != null || chapterSwitching || closing || dragging) return@intercept
-                val snapshot = position
-                val link = if (!loading && !turning && failure == null && boundary == null && renderedSpine == spine &&
-                    snapshot?.viewportWidthPx == view.width && snapshot.viewportHeightPx == view.height)
-                    novelLinkAt(snapshot.links, tap.x, tap.y, view.width, view.height, spine, spineCount) else NovelLink.None
-                when (link) {
-                    NovelLink.None -> fallback()
-                    is NovelLink.Internal -> openLocation(link.page, link.anchor)
-                    is NovelLink.External -> {
-                        runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(link.url)).apply {
-                            addCategory(Intent.CATEGORY_BROWSABLE)
-                        }) }.onFailure { Toast.makeText(context, "Could not open this link in a browser.", Toast.LENGTH_SHORT).show() }
+            ReaderGestureConfig(
+                rightToLeft = rightToLeft,
+                onNextSpread = { turn(1) }, onPreviousSpread = { turn(-1) },
+                onNextSingle = { turn(1) }, onPreviousSingle = { turn(-1) },
+                onCenterTap = { if (illustration == null && boundary == null && !chapterSwitching && !closing) menu = !menu },
+                onDoubleTap = { point -> pendingIllustrationZoom = ReaderZoomPanState(); openIllustration(point) },
+                onTransform = { scale, pan, focal ->
+                    if (illustration != null) {
+                        illustrationZoom = illustrationZoom.withTransform(scale, pan, focal, 1f,
+                            constraints.maxWidth.toFloat(), constraints.maxHeight.toFloat())
+                    } else {
+                        if (!illustrationLookup) pendingIllustrationZoom = ReaderZoomPanState()
+                        pendingIllustrationZoom = pendingIllustrationZoom.withTransform(scale, pan, focal, 1f,
+                            constraints.maxWidth.toFloat(), constraints.maxHeight.toFloat())
+                        openIllustration(focal)
                     }
-                    NovelLink.Ignored -> Unit
-                }
-            },
-            turnVisualDistancePx = constraints.maxWidth.toFloat(),
-            onTurnDragStart = { direction, _ -> dragging = true; dragDirection = direction; dragProgress = 0f },
-            onTurnDrag = { direction, progress, _ -> dragDirection = direction; dragProgress = progress },
-            onTurnDragEnd = { velocity ->
-                dragging = false
-                if (shouldCommitReaderTurn(dragProgress, velocity, dragDirection, preferences.rightToLeft, minimumFlingVelocity)) dragDirection?.let {
-                    turn(if (it == ReaderTurnDirection.Next) 1 else -1)
-                }
-                dragDirection = null
-            }, onTurnDragCancel = { dragging = false; dragDirection = null },
-            closeSwipeEnabled = !menu && !loading && !turning && !chapterSwitching,
-            closeVisualDistancePx = constraints.maxHeight.toFloat(),
-            onCloseDrag = { dragging = true }, onCloseDragCancel = { dragging = false },
-            onCloseDragEnd = { committed -> dragging = false; if (committed) close() }
+                },
+                interceptTap = intercept@ { tap, fallback ->
+                    // With the menu open, the centre closes it; side taps reach turn(), which ignores them.
+                    if (menu) return@intercept fallback()
+                    if (illustration != null || chapterSwitching || closing || dragging) return@intercept
+                    val snapshot = position
+                    val link = if (!loading && !turning && failure == null && boundary == null && renderedSpine == spine &&
+                        snapshot?.viewportWidthPx == view.width && snapshot.viewportHeightPx == view.height)
+                        novelLinkAt(snapshot.links, tap.x, tap.y, view.width, view.height, spine, spineCount) else NovelLink.None
+                    when (link) {
+                        NovelLink.None -> fallback()
+                        is NovelLink.Internal -> openLocation(link.page, link.anchor)
+                        is NovelLink.External -> {
+                            runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(link.url)).apply {
+                                addCategory(Intent.CATEGORY_BROWSABLE)
+                            }) }.onFailure { Toast.makeText(context, "Could not open this link in a browser.", Toast.LENGTH_SHORT).show() }
+                        }
+                        NovelLink.Ignored -> Unit
+                    }
+                },
+                turnVisualDistancePx = constraints.maxWidth.toFloat(),
+                onTurnDragStart = { direction, _ -> dragging = true; dragDirection = direction; dragProgress = 0f },
+                onTurnDrag = { direction, progress, _ -> dragDirection = direction; dragProgress = progress },
+                onTurnDragEnd = { velocity ->
+                    dragging = false
+                    if (shouldCommitReaderTurn(dragProgress, velocity, dragDirection, preferences.rightToLeft, minimumFlingVelocity)) dragDirection?.let {
+                        turn(if (it == ReaderTurnDirection.Next) 1 else -1)
+                    }
+                    dragDirection = null
+                }, onTurnDragCancel = { dragging = false; dragDirection = null },
+                closeSwipeEnabled = !menu && !loading && !turning && !chapterSwitching,
+                closeVisualDistancePx = constraints.maxHeight.toFloat(),
+                onCloseDrag = { dragging = true }, onCloseDragCancel = { dragging = false },
+                onCloseDragEnd = { committed -> dragging = false; if (committed) close() }
+            )
         )
         Box(Modifier.fillMaxSize().semantics {
             contentDescription = when {

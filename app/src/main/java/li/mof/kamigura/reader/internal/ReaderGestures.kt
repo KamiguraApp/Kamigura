@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
@@ -32,106 +33,51 @@ import li.mof.kamigura.reader.readerTurnDirectionForDrag
 import li.mof.kamigura.reader.readerTurnForDrag
 import li.mof.kamigura.reader.readerTurnProgressForDrag
 
-/** Internal to reader, not for external use. */
+internal data class ReaderGestureConfig(
+    val rightToLeft: Boolean,
+    val turnVisualDistancePx: Float,
+    // Curl starts the fold from the tapped corner.
+    val onNextSpread: (Offset) -> Unit = {},
+    val onPreviousSpread: (Offset) -> Unit = {},
+    val onNextSingle: () -> Unit = {},
+    val onPreviousSingle: () -> Unit = {},
+    val onCenterTap: () -> Unit = {},
+    val retryTargets: List<ReaderPageRetryTarget> = emptyList(),
+    val onRetryPage: (Int) -> Unit = {},
+    val zoomPanEnabled: Boolean = false,
+    val panOffsetX: Float = 0f,
+    val panOffsetY: Float = 0f,
+    val panMaxX: Float = 0f,
+    val panMaxY: Float = 0f,
+    val onPan: (Float, Float) -> Unit = { _, _ -> },
+    val onTurnDragStart: (ReaderTurnDirection, Offset) -> Unit = { _, _ -> },
+    val onTurnDrag: (ReaderTurnDirection, Float, Offset) -> Unit = { _, _, _ -> },
+    val onTurnDragEnd: (Float) -> Unit = {},
+    val onTurnDragCancel: () -> Unit = {},
+    val directionLockEnabled: Boolean = false,
+    val closeSwipeEnabled: Boolean = false,
+    val closeVisualDistancePx: Float = 1f,
+    val onCloseDrag: (Float) -> Unit = {},
+    val onCloseDragEnd: (Boolean) -> Unit = {},
+    val onCloseDragCancel: () -> Unit = {},
+    val onDoubleTap: (Offset) -> Unit = {},
+    val onTransform: (Float, Offset, Offset) -> Unit = { _, _, _ -> },
+    val interceptTap: ((Offset, () -> Unit) -> Unit)? = null
+)
+
 @Composable
-internal fun ReaderTapLayer(
-    rightToLeft: Boolean,
-    // Tap callbacks carry the tap position so the Curl path can start the fold
-    // from the tapped corner (quietMiddle in the vendored fork).
-    onNextSpread: (Offset) -> Unit,
-    onPreviousSpread: (Offset) -> Unit,
-    onNextSingle: () -> Unit,
-    onPreviousSingle: () -> Unit,
-    onCenterTap: () -> Unit,
-    turnVisualDistancePx: Float,
-    retryTargets: List<ReaderPageRetryTarget> = emptyList(),
-    onRetryPage: (Int) -> Unit = {},
-    zoomPanEnabled: Boolean = false,
-    panOffsetX: Float = 0f,
-    panOffsetY: Float = 0f,
-    panMaxX: Float = 0f,
-    panMaxY: Float = 0f,
-    onPan: (Float, Float) -> Unit = { _, _ -> },
-    onTurnDragStart: (ReaderTurnDirection, Offset) -> Unit = { _, _ -> },
-    onTurnDrag: (ReaderTurnDirection, Float, Offset) -> Unit = { _, _, _ -> },
-    onTurnDragEnd: (Float) -> Unit = {},
-    onTurnDragCancel: () -> Unit = {},
-    directionLockEnabled: Boolean = false,
-    closeSwipeEnabled: Boolean = false,
-    closeVisualDistancePx: Float = 1f,
-    onCloseDrag: (Float) -> Unit = {},
-    onCloseDragEnd: (Boolean) -> Unit = {},
-    onCloseDragCancel: () -> Unit = {},
-    onDoubleTap: (Offset) -> Unit = {},
-    onTransform: (Float, Offset, Offset) -> Unit = { _, _, _ -> },
-    interceptTap: ((Offset, () -> Unit) -> Unit)? = null
-) {
-    val latestOnNextSpread by rememberUpdatedState(onNextSpread)
-    val latestOnPreviousSpread by rememberUpdatedState(onPreviousSpread)
-    val latestOnNextSingle by rememberUpdatedState(onNextSingle)
-    val latestOnPreviousSingle by rememberUpdatedState(onPreviousSingle)
-    val latestOnCenterTap by rememberUpdatedState(onCenterTap)
-    val latestOnDoubleTap by rememberUpdatedState(onDoubleTap)
-    val latestInterceptTap by rememberUpdatedState(interceptTap)
+internal fun ReaderTapLayer(gestures: ReaderGestureConfig) {
+    val latest = rememberUpdatedState(gestures)
     val density = LocalDensity.current
-
-    fun tap(position: Offset, fallback: () -> Unit) {
-        val interceptor = latestInterceptTap
-        if (interceptor == null) fallback() else interceptor(position, fallback)
-    }
-
-    // In right-to-left books the left edge moves forward; in left-to-right books, backward.
-    fun spread(leftEdge: Boolean, position: Offset) {
-        if (zoomPanEnabled) return
-        if (leftEdge == rightToLeft) latestOnNextSpread(position) else latestOnPreviousSpread(position)
-    }
-
-    fun single(leftEdge: Boolean) {
-        if (zoomPanEnabled) return
-        if (leftEdge == rightToLeft) latestOnNextSingle() else latestOnPreviousSingle()
-    }
-
     Box(
         Modifier
             .fillMaxSize()
-            .readerPinchZoom(onTransform = onTransform)
-            .readerGestures(
-                rightToLeft = rightToLeft,
-                turnVisualDistancePx = turnVisualDistancePx,
-                zoomPanEnabled = zoomPanEnabled,
-                panOffsetX = panOffsetX,
-                panOffsetY = panOffsetY,
-                panMaxX = panMaxX,
-                panMaxY = panMaxY,
-                onPan = onPan,
-                onTurnDragStart = onTurnDragStart,
-                onTurnDrag = onTurnDrag,
-                onTurnDragEnd = onTurnDragEnd,
-                onTurnDragCancel = onTurnDragCancel,
-                directionLockEnabled = directionLockEnabled,
-                closeSwipeEnabled = closeSwipeEnabled,
-                closeVisualDistancePx = closeVisualDistancePx,
-                onCloseDrag = onCloseDrag,
-                onCloseDragEnd = onCloseDragEnd,
-                onCloseDragCancel = onCloseDragCancel,
-                onLeftTap = { position -> tap(position) { spread(leftEdge = true, position) } },
-                onCenterTap = { position -> tap(position) { latestOnCenterTap() } },
-                onRightTap = { position -> tap(position) { spread(leftEdge = false, position) } },
-                onLeftLongPress = { single(leftEdge = true) },
-                onRightLongPress = { single(leftEdge = false) },
-                onCenterDoubleTap = latestOnDoubleTap,
-                onRetryTap = { position ->
-                    val target = retryTargets.firstOrNull { it.bounds.contains(position) }
-                    if (target == null) false else {
-                        if (target.enabled) onRetryPage(target.page)
-                        true
-                    }
-                }
-            )
+            .readerPinchZoom(latest)
+            .readerGestures(latest)
     ) {
         // These targets expose accessibility actions only. readerGestures still owns all
         // pointer input, including drags starting on Retry; its picture belongs to the page.
-        retryTargets.forEach { target ->
+        gestures.retryTargets.forEach { target ->
             Box(Modifier
                 .offset { IntOffset(target.bounds.left.toInt(), target.bounds.top.toInt()) }
                 .size(with(density) { target.bounds.width.toDp() }, with(density) { target.bounds.height.toDp() })
@@ -140,7 +86,7 @@ internal fun ReaderTapLayer(
                     val action = if (target.cancelsLoad) "Cancel" else "Retry"
                     contentDescription = "$action page ${target.page + 1}"
                     if (target.enabled) {
-                        onClick(action) { onRetryPage(target.page); true }
+                        onClick(action) { latest.value.onRetryPage(target.page); true }
                     } else {
                         disabled()
                         stateDescription = "Retrying"
@@ -150,11 +96,8 @@ internal fun ReaderTapLayer(
     }
 }
 
-@Composable
-private fun Modifier.readerPinchZoom(
-    onTransform: (Float, Offset, Offset) -> Unit
-): Modifier {
-    val latestOnTransform by rememberUpdatedState(onTransform)
+private fun Modifier.readerPinchZoom(gestures: State<ReaderGestureConfig>): Modifier {
+    val current by gestures
     return pointerInput(Unit) {
         awaitEachGesture {
             var lastCentroid: Offset? = null
@@ -187,7 +130,7 @@ private fun Modifier.readerPinchZoom(
 
                 val previousCentroid = lastCentroid
                 if (previousCentroid != null && lastSpan > 0f && span > 0f) {
-                    latestOnTransform(span / lastSpan, centroid - previousCentroid, centroid)
+                    current.onTransform(span / lastSpan, centroid - previousCentroid, centroid)
                     pressedChanges.forEach { it.consume() }
                 }
 
@@ -198,60 +141,9 @@ private fun Modifier.readerPinchZoom(
     }
 }
 
-@Composable
-private fun Modifier.readerGestures(
-    rightToLeft: Boolean,
-    turnVisualDistancePx: Float,
-    zoomPanEnabled: Boolean = false,
-    panOffsetX: Float = 0f,
-    panOffsetY: Float = 0f,
-    panMaxX: Float = 0f,
-    panMaxY: Float = 0f,
-    onPan: (Float, Float) -> Unit = { _, _ -> },
-    onTurnDragStart: (ReaderTurnDirection, Offset) -> Unit,
-    onTurnDrag: (ReaderTurnDirection, Float, Offset) -> Unit,
-    onTurnDragEnd: (Float) -> Unit,
-    onTurnDragCancel: () -> Unit,
-    directionLockEnabled: Boolean = false,
-    closeSwipeEnabled: Boolean = false,
-    closeVisualDistancePx: Float = 1f,
-    onCloseDrag: (Float) -> Unit = {},
-    onCloseDragEnd: (Boolean) -> Unit = {},
-    onCloseDragCancel: () -> Unit = {},
-    onLeftTap: (Offset) -> Unit = {},
-    onCenterTap: (Offset) -> Unit = {},
-    onRightTap: (Offset) -> Unit = {},
-    onLeftLongPress: () -> Unit = {},
-    onRightLongPress: () -> Unit = {},
-    onCenterDoubleTap: (Offset) -> Unit = {},
-    onRetryTap: (Offset) -> Boolean = { false }
-): Modifier {
-    val latestRightToLeft by rememberUpdatedState(rightToLeft)
-    val latestTurnVisualDistancePx by rememberUpdatedState(turnVisualDistancePx)
-    val latestZoomPanEnabled by rememberUpdatedState(zoomPanEnabled)
-    val latestPanOffsetX by rememberUpdatedState(panOffsetX)
-    val latestPanOffsetY by rememberUpdatedState(panOffsetY)
-    val latestPanMaxX by rememberUpdatedState(panMaxX)
-    val latestPanMaxY by rememberUpdatedState(panMaxY)
-    val latestCloseSwipeEnabled by rememberUpdatedState(closeSwipeEnabled)
-    val latestCloseVisualDistancePx by rememberUpdatedState(closeVisualDistancePx)
-    val latestOnPan by rememberUpdatedState(onPan)
-    val latestOnTurnDragStart by rememberUpdatedState(onTurnDragStart)
-    val latestOnTurnDrag by rememberUpdatedState(onTurnDrag)
-    val latestOnTurnDragEnd by rememberUpdatedState(onTurnDragEnd)
-    val latestOnTurnDragCancel by rememberUpdatedState(onTurnDragCancel)
-    val latestDirectionLockEnabled by rememberUpdatedState(directionLockEnabled)
-    val latestOnCloseDrag by rememberUpdatedState(onCloseDrag)
-    val latestOnCloseDragEnd by rememberUpdatedState(onCloseDragEnd)
-    val latestOnCloseDragCancel by rememberUpdatedState(onCloseDragCancel)
-    val latestOnLeftTap by rememberUpdatedState(onLeftTap)
-    val latestOnCenterTap by rememberUpdatedState(onCenterTap)
-    val latestOnRightTap by rememberUpdatedState(onRightTap)
-    val latestOnLeftLongPress by rememberUpdatedState(onLeftLongPress)
-    val latestOnRightLongPress by rememberUpdatedState(onRightLongPress)
-    val latestOnCenterDoubleTap by rememberUpdatedState(onCenterDoubleTap)
-    val latestOnRetryTap by rememberUpdatedState(onRetryTap)
-    // Keep the pointerInput key stable; volatile gesture state is read through rememberUpdatedState to avoid restarting mid-swipe.
+private fun Modifier.readerGestures(gestures: State<ReaderGestureConfig>): Modifier {
+    val current by gestures
+    // Read the current config without restarting pointerInput in the middle of a gesture.
     return pointerInput(Unit) {
         var totalDragX = 0f
         var gestureDragX = 0f
@@ -275,7 +167,7 @@ private fun Modifier.readerGestures(
         val doubleTapTimeoutMillis = 300L
         var pendingCenterTap: ReaderPendingCenterTap? = null
 
-        fun closeMaxDragPx(): Float = latestCloseVisualDistancePx.coerceAtLeast(1f)
+        fun closeMaxDragPx(): Float = current.closeVisualDistancePx.coerceAtLeast(1f)
 
         fun closeCommitDistancePx(): Float = closeMaxDragPx() * 0.18f
 
@@ -285,29 +177,29 @@ private fun Modifier.readerGestures(
             gestureDragY = 0f
             dragMode = ReaderDragMode.Pending
             closeDragOffsetY = 0f
-            activePanX = latestPanOffsetX
-            activePanY = latestPanOffsetY
-            dragStartedAtNegativePanEdge = activePanX <= -latestPanMaxX + panEdgeTolerancePx
-            dragStartedAtPositivePanEdge = activePanX >= latestPanMaxX - panEdgeTolerancePx
+            activePanX = current.panOffsetX
+            activePanY = current.panOffsetY
+            dragStartedAtNegativePanEdge = activePanX <= -current.panMaxX + panEdgeTolerancePx
+            dragStartedAtPositivePanEdge = activePanX >= current.panMaxX - panEdgeTolerancePx
             lockedTurnDirection = null
         }
 
         fun finishDrag() {
             when (dragMode) {
                 ReaderDragMode.VerticalClose -> {
-                    latestOnCloseDragEnd(closeDragOffsetY >= closeCommitDistancePx())
+                    current.onCloseDragEnd(closeDragOffsetY >= closeCommitDistancePx())
                 }
                 ReaderDragMode.HorizontalTurn,
-                ReaderDragMode.ZoomEdgeTurn -> latestOnTurnDragEnd(velocityTracker.calculateVelocity().x)
+                ReaderDragMode.ZoomEdgeTurn -> current.onTurnDragEnd(velocityTracker.calculateVelocity().x)
                 ReaderDragMode.Pending -> Unit
             }
         }
 
         fun cancelDrag() {
             when (dragMode) {
-                ReaderDragMode.VerticalClose -> latestOnCloseDragCancel()
+                ReaderDragMode.VerticalClose -> current.onCloseDragCancel()
                 ReaderDragMode.HorizontalTurn,
-                ReaderDragMode.ZoomEdgeTurn -> latestOnTurnDragCancel()
+                ReaderDragMode.ZoomEdgeTurn -> current.onTurnDragCancel()
                 ReaderDragMode.Pending -> Unit
             }
         }
@@ -321,10 +213,29 @@ private fun Modifier.readerGestures(
             }
         }
 
+        fun tap(position: Offset, fallback: () -> Unit) {
+            val interceptor = current.interceptTap
+            if (interceptor == null) fallback() else interceptor(position, fallback)
+        }
+
+        fun edgeTap(leftEdge: Boolean, position: Offset) = tap(position) {
+            val config = current
+            if (!config.zoomPanEnabled) {
+                if (leftEdge == config.rightToLeft) config.onNextSpread(position) else config.onPreviousSpread(position)
+            }
+        }
+
+        fun edgeLongPress(leftEdge: Boolean) {
+            val config = current
+            if (!config.zoomPanEnabled) {
+                if (leftEdge == config.rightToLeft) config.onNextSingle() else config.onPreviousSingle()
+            }
+        }
+
         fun flushPendingCenterTap() {
             pendingCenterTap?.let { pending ->
                 pendingCenterTap = null
-                latestOnCenterTap(pending.position)
+                tap(pending.position) { current.onCenterTap() }
             }
         }
 
@@ -333,18 +244,20 @@ private fun Modifier.readerGestures(
         }
 
         fun handleTap(position: Offset, uptimeMillis: Long) {
-            if (latestOnRetryTap(position)) {
+            val retry = current.retryTargets.firstOrNull { it.bounds.contains(position) }
+            if (retry != null) {
+                if (retry.enabled) current.onRetryPage(retry.page)
                 flushPendingCenterTap()
                 return
             }
             when (tapZone(position)) {
                 ReaderTapZone.Left -> {
                     flushPendingCenterTap()
-                    latestOnLeftTap(position)
+                    edgeTap(leftEdge = true, position)
                 }
                 ReaderTapZone.Right -> {
                     flushPendingCenterTap()
-                    latestOnRightTap(position)
+                    edgeTap(leftEdge = false, position)
                 }
                 ReaderTapZone.Center -> {
                     val pending = pendingCenterTap
@@ -354,7 +267,7 @@ private fun Modifier.readerGestures(
                         (position - pending.position).getDistance() <= doubleTapSlopPx
                     ) {
                         pendingCenterTap = null
-                        latestOnCenterDoubleTap(position)
+                        current.onDoubleTap(position)
                     } else {
                         pendingCenterTap = ReaderPendingCenterTap(position, uptimeMillis)
                     }
@@ -365,8 +278,8 @@ private fun Modifier.readerGestures(
         fun handleLongPress(position: Offset) {
             flushPendingCenterTap()
             when (tapZone(position)) {
-                ReaderTapZone.Left -> latestOnLeftLongPress()
-                ReaderTapZone.Right -> latestOnRightLongPress()
+                ReaderTapZone.Left -> edgeLongPress(leftEdge = true)
+                ReaderTapZone.Right -> edgeLongPress(leftEdge = false)
                 ReaderTapZone.Center -> Unit
             }
         }
@@ -374,11 +287,11 @@ private fun Modifier.readerGestures(
         fun turnDirectionForDrag(): ReaderTurnDirection {
             val direction = readerTurnDirectionForDrag(
                 dragX = totalDragX,
-                rightToLeft = latestRightToLeft,
+                rightToLeft = current.rightToLeft,
                 lockedDirection = lockedTurnDirection,
-                directionLockEnabled = latestDirectionLockEnabled
+                directionLockEnabled = current.directionLockEnabled
             )
-            if (latestDirectionLockEnabled) {
+            if (current.directionLockEnabled) {
                 lockedTurnDirection = direction
             }
             return direction
@@ -387,20 +300,20 @@ private fun Modifier.readerGestures(
         fun turnProgressForDrag(direction: ReaderTurnDirection): Float =
             readerTurnProgressForDrag(
                 dragX = totalDragX,
-                rightToLeft = latestRightToLeft,
+                rightToLeft = current.rightToLeft,
                 direction = direction,
-                visualDistancePx = latestTurnVisualDistancePx,
-                directionLockEnabled = latestDirectionLockEnabled
+                visualDistancePx = current.turnVisualDistancePx,
+                directionLockEnabled = current.directionLockEnabled
             )
 
         fun handleDrag(change: PointerInputChange, dragAmount: Offset) {
             gestureDragX += dragAmount.x
             gestureDragY += dragAmount.y
-            if (latestZoomPanEnabled) {
+            if (current.zoomPanEnabled) {
                 if (dragMode == ReaderDragMode.ZoomEdgeTurn) {
                     totalDragX += dragAmount.x
                     val direction = turnDirectionForDrag()
-                    latestOnTurnDrag(
+                    current.onTurnDrag(
                         direction,
                         turnProgressForDrag(direction),
                         change.position
@@ -410,13 +323,13 @@ private fun Modifier.readerGestures(
                 }
 
                 val stillAtStartedNegativeEdge =
-                    latestPanMaxX > 0f &&
+                    current.panMaxX > 0f &&
                         dragStartedAtNegativePanEdge &&
-                        activePanX <= -latestPanMaxX + panEdgeTolerancePx
+                        activePanX <= -current.panMaxX + panEdgeTolerancePx
                 val stillAtStartedPositiveEdge =
-                    latestPanMaxX > 0f &&
+                    current.panMaxX > 0f &&
                         dragStartedAtPositivePanEdge &&
-                        activePanX >= latestPanMaxX - panEdgeTolerancePx
+                        activePanX >= current.panMaxX - panEdgeTolerancePx
                 val draggingOutFromStartEdge =
                     (stillAtStartedNegativeEdge && dragAmount.x < 0f) ||
                         (stillAtStartedPositiveEdge && dragAmount.x > 0f)
@@ -424,19 +337,19 @@ private fun Modifier.readerGestures(
                     abs(gestureDragX) >= horizontalIntentSlopPx &&
                         abs(gestureDragX) > abs(gestureDragY) * 1.2f
                 if (!draggingOutFromStartEdge || !horizontalIntent) {
-                    activePanX = (activePanX + dragAmount.x).coerceIn(-latestPanMaxX, latestPanMaxX)
-                    activePanY = (activePanY + dragAmount.y).coerceIn(-latestPanMaxY, latestPanMaxY)
-                    latestOnPan(activePanX, activePanY)
+                    activePanX = (activePanX + dragAmount.x).coerceIn(-current.panMaxX, current.panMaxX)
+                    activePanY = (activePanY + dragAmount.y).coerceIn(-current.panMaxY, current.panMaxY)
+                    current.onPan(activePanX, activePanY)
                     change.consume()
                     return
                 }
 
                 totalDragX = gestureDragX
                 dragMode = ReaderDragMode.ZoomEdgeTurn
-                val direction = readerTurnForDrag(totalDragX, latestRightToLeft)
-                lockedTurnDirection = if (latestDirectionLockEnabled) direction else null
-                latestOnTurnDragStart(direction, gestureStartPosition)
-                latestOnTurnDrag(
+                val direction = readerTurnForDrag(totalDragX, current.rightToLeft)
+                lockedTurnDirection = if (current.directionLockEnabled) direction else null
+                current.onTurnDragStart(direction, gestureStartPosition)
+                current.onTurnDrag(
                     direction,
                     turnProgressForDrag(direction),
                     change.position
@@ -447,7 +360,7 @@ private fun Modifier.readerGestures(
 
             if (dragMode == ReaderDragMode.VerticalClose) {
                 closeDragOffsetY = gestureDragY.coerceIn(0f, closeMaxDragPx())
-                latestOnCloseDrag(closeDragOffsetY)
+                current.onCloseDrag(closeDragOffsetY)
                 change.consume()
                 return
             }
@@ -455,7 +368,7 @@ private fun Modifier.readerGestures(
             if (dragMode == ReaderDragMode.HorizontalTurn) {
                 totalDragX += dragAmount.x
                 val direction = turnDirectionForDrag()
-                latestOnTurnDrag(
+                current.onTurnDrag(
                     direction,
                     turnProgressForDrag(direction),
                     change.position
@@ -467,7 +380,7 @@ private fun Modifier.readerGestures(
             val absGestureX = abs(gestureDragX)
             val hasDirectionIntent = hypot(gestureDragX, gestureDragY) >= directionLockSlopPx
             val downwardCloseIntent =
-                latestCloseSwipeEnabled &&
+                current.closeSwipeEnabled &&
                     gestureDragY >= verticalCloseIntentSlopPx &&
                     gestureDragY > absGestureX * 1.4f
             // A downward-leaning drag that hasn't yet reached the close slop: the turn lock
@@ -476,7 +389,7 @@ private fun Modifier.readerGestures(
             // close. Stay Pending while it still leans vertical so the close gesture has a
             // chance to engage; it falls through to a turn once it leans horizontal.
             val downwardLeaning =
-                latestCloseSwipeEnabled &&
+                current.closeSwipeEnabled &&
                     gestureDragY > 0f &&
                     gestureDragY > absGestureX * 1.4f
             if (!hasDirectionIntent || (downwardLeaning && !downwardCloseIntent)) {
@@ -488,15 +401,15 @@ private fun Modifier.readerGestures(
                 downwardCloseIntent -> {
                     dragMode = ReaderDragMode.VerticalClose
                     closeDragOffsetY = gestureDragY.coerceIn(0f, closeMaxDragPx())
-                    latestOnCloseDrag(closeDragOffsetY)
+                    current.onCloseDrag(closeDragOffsetY)
                 }
                 else -> {
                     totalDragX = gestureDragX
                     dragMode = ReaderDragMode.HorizontalTurn
-                    val direction = readerTurnForDrag(totalDragX, latestRightToLeft)
-                    lockedTurnDirection = if (latestDirectionLockEnabled) direction else null
-                    latestOnTurnDragStart(direction, gestureStartPosition)
-                    latestOnTurnDrag(
+                    val direction = readerTurnForDrag(totalDragX, current.rightToLeft)
+                    lockedTurnDirection = if (current.directionLockEnabled) direction else null
+                    current.onTurnDragStart(direction, gestureStartPosition)
+                    current.onTurnDrag(
                         direction,
                         turnProgressForDrag(direction),
                         change.position

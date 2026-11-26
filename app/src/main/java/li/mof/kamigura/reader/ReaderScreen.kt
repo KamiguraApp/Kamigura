@@ -58,7 +58,6 @@ import eu.wewox.pagecurl.config.PageCurlConfig
 import eu.wewox.pagecurl.config.rememberPageCurlConfig
 import eu.wewox.pagecurl.page.PageCurl
 import eu.wewox.pagecurl.page.PageCurlState
-import eu.wewox.pagecurl.page.PageCurlTurnDirection
 import li.mof.kamigura.AppSettings
 import li.mof.kamigura.AppSettingsStore
 import li.mof.kamigura.FileDimensionDto
@@ -95,6 +94,7 @@ import li.mof.kamigura.reader.internal.ReaderPageRetryEffects
 import li.mof.kamigura.reader.internal.ReaderRetryWidth
 import li.mof.kamigura.reader.internal.ReaderRetryHeight
 import li.mof.kamigura.reader.internal.readerPageRetryTargets
+import li.mof.kamigura.reader.internal.ReaderGestureConfig
 import li.mof.kamigura.reader.internal.ReaderTapLayer
 import li.mof.kamigura.reader.internal.ReaderVerticalScroll
 import li.mof.kamigura.reader.internal.ReaderVerticalPosition
@@ -143,7 +143,6 @@ import kotlin.math.roundToInt
 
 private val ReaderPreferenceWriteScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 private const val ReaderSpreadCurlVisualPageCount = 3
-private const val ReaderSpreadCurlVisualCurrent = 1
 private const val ReaderSpreadCurlTurnEndFractionX = 0.5f
 internal const val ReaderPortraitBackPageContentAlpha = 0.05f
 
@@ -206,9 +205,7 @@ fun ReaderScreen(
     var novelChapterEntered by rememberSaveable { mutableStateOf(false) }
     var readingProfile by remember { mutableStateOf<UserReadingProfileDto?>(null) }
     var chapterSwitching by remember { mutableStateOf(false) }
-    var chapterBoundary by remember { mutableStateOf<ReaderChapterBoundary?>(null) }
-    var boundaryDragDirection by remember { mutableStateOf<ReaderTurnDirection?>(null) }
-    var boundaryDragProgress by remember { mutableFloatStateOf(0f) }
+    val turnState = remember { ReaderTurnState() }
     var pages by remember { mutableIntStateOf(0) }
     var pageDimensions by remember { mutableStateOf<Map<Int, FileDimensionDto>>(emptyMap()) }
     // -1 means a fresh opening: only then may route/server progress choose the page.
@@ -267,16 +264,6 @@ fun ReaderScreen(
     var completingRead by remember { mutableStateOf(false) }
     var offlineChapter by remember { mutableStateOf<OfflineChapter?>(null) }
     var readerImageLoader by remember { mutableStateOf<ImageLoader?>(null) }
-    var activeTransition by remember { mutableStateOf<ReaderPageTransition?>(null) }
-    var transitionProgress by remember { mutableFloatStateOf(0f) }
-    var transitionSettling by remember { mutableStateOf(false) }
-    var activeCurlDirection by remember { mutableStateOf<ReaderTurnDirection?>(null) }
-    var activeCurlTargetPage by remember { mutableStateOf<Int?>(null) }
-    var curlDragStartPointer by remember { mutableStateOf<Offset?>(null) }
-    var curlDragProgress by remember { mutableFloatStateOf(0f) }
-    var queuedTurn by remember { mutableStateOf<PendingReaderTurn?>(null) }
-    var pendingZoomLandingDirection by remember { mutableStateOf<ReaderTurnDirection?>(null) }
-    var dragBoundaryDirection by remember { mutableStateOf<ReaderTurnDirection?>(null) }
     var zoomAnimationJob by remember { mutableStateOf<Job?>(null) }
     var closeDragOffsetY by remember { mutableFloatStateOf(0f) }
     var closeAnimationJob by remember { mutableStateOf<Job?>(null) }
@@ -380,15 +367,7 @@ fun ReaderScreen(
 
                 progressWriter.detach(flushMatured = false, chapterId = currentChapterId)
                 readerReady = false
-                activeTransition = null
-                transitionProgress = 0f
-                transitionSettling = false
-                activeCurlDirection = null
-                activeCurlTargetPage = null
-                curlDragStartPointer = null
-                curlDragProgress = 0f
-                queuedTurn = null
-                dragBoundaryDirection = null
+                turnState.resetForChapter()
                 currentChapterId = target.chapterId
                 currentVolumeId = target.volumeId
                 currentChapter = target
@@ -408,9 +387,6 @@ fun ReaderScreen(
                 lastSyncedPage = -1
                 verticalRestoreNonce++
                 completingRead = false
-                chapterBoundary = null
-                boundaryDragDirection = null
-                boundaryDragProgress = 0f
                 error = null
                 readerReady = true
             } catch (cancelled: CancellationException) {
@@ -985,11 +961,7 @@ fun ReaderScreen(
         }
 
         LaunchedEffect(useCurl, rtl) {
-            activeCurlDirection = null
-            activeCurlTargetPage = null
-            curlDragStartPointer = null
-            curlDragProgress = 0f
-            dragBoundaryDirection = null
+            turnState.resetCurlRoute()
             if (!useCurl) {
                 return@LaunchedEffect
             }
@@ -1006,17 +978,10 @@ fun ReaderScreen(
             return (-physicalSign * panBounds.maxX).coerceIn(-panBounds.maxX, panBounds.maxX)
         }
 
-        fun rememberZoomTurnLanding(direction: ReaderTurnDirection) {
-            if (zoomPan.zoomed) {
-                pendingZoomLandingDirection = direction
-            }
-        }
-
         LaunchedEffect(page) {
             zoomAnimationJob?.cancel()
             closeAnimationJob?.cancel()
-            val landingDirection = pendingZoomLandingDirection
-            pendingZoomLandingDirection = null
+            val landingDirection = turnState.consumeZoomLanding()
             zoomPan = if (zoomPan.zoomed) {
                 zoomPan.copy(
                     offsetX = landingDirection
@@ -1030,260 +995,49 @@ fun ReaderScreen(
             closeDragOffsetY = 0f
         }
 
-        fun turnTarget(
-            direction: ReaderTurnDirection,
-            step: Int,
-            completeWhenPastEnd: Boolean
-        ): Int? = readerTurnTargetPage(
-            currentPage = page,
-            pageCount = pages,
-            direction = direction,
-            step = step,
-            completeWhenPastEnd = completeWhenPastEnd
+        val chapterTurns = ReaderChapterTurns(
+            state = turnState,
+            page = { page },
+            currentChapter = { currentChapter },
+            neighbors = { readerChapterNeighbors(chapterSequence, currentChapterId) },
+            isSwitching = { chapterSwitching },
+            onComplete = ::completeChapter,
+            onReset = ::resetChapterAndExit,
+            onSwitch = ::switchChapter,
+            onReturn = { completingRead = false; error = null },
+            rtl = rtl,
+            minimumFlingVelocity = minimumFlingVelocity
         )
-
-        fun runBoundaryAction(direction: ReaderTurnDirection, completeWhenPastEnd: Boolean) {
-            val neighbors = readerChapterNeighbors(chapterSequence, currentChapterId)
-            when (direction) {
-                ReaderTurnDirection.Next -> if (completeWhenPastEnd) {
-                    val next = neighbors.next
-                    if (next == null) {
-                        completeChapter()
-                    } else {
-                        completeChapter(exitAfter = false)
-                        chapterBoundary = ReaderChapterBoundary(
-                            direction = direction,
-                            current = currentChapter,
-                            neighbor = next
-                        )
-                    }
-                }
-                ReaderTurnDirection.Previous -> if (page == 0) {
-                    val previous = neighbors.previous
-                    if (previous == null) {
-                        resetChapterAndExit()
-                    } else {
-                        resetChapterAndExit(exitAfter = false)
-                        chapterBoundary = ReaderChapterBoundary(
-                            direction = direction,
-                            current = currentChapter,
-                            neighbor = previous
-                        )
-                    }
-                }
-            }
-        }
-
-        fun continueFromChapterBoundary() {
-            val boundary = chapterBoundary ?: return
-            switchChapter(
-                target = boundary.neighbor,
-                openAtLastPage = boundary.direction == ReaderTurnDirection.Previous
-            )
-        }
-
-        fun returnFromChapterBoundary() {
-            if (chapterSwitching) return
-            chapterBoundary = null
-            boundaryDragDirection = null
-            boundaryDragProgress = 0f
-            completingRead = false
-            error = null
-        }
-
-        fun turnChapterBoundary(direction: ReaderTurnDirection) {
-            val boundary = chapterBoundary ?: return
-            if (direction == boundary.direction) {
-                continueFromChapterBoundary()
-            } else {
-                returnFromChapterBoundary()
-            }
-        }
-
-        lateinit var requestTurn: (ReaderTurnDirection, Int, Boolean) -> Unit
-
-        fun pageCurlDirection(direction: ReaderTurnDirection): PageCurlTurnDirection =
-            when (direction) {
-                ReaderTurnDirection.Next -> PageCurlTurnDirection.Forward
-                ReaderTurnDirection.Previous -> PageCurlTurnDirection.Backward
-            }
-
-        fun curlPointer(position: Offset): Offset =
-            if (rtl) Offset(viewportWidthPx - position.x, position.y) else position
-
-        fun curlTurnStep(direction: ReaderTurnDirection): Int =
-            if (useSpreadCurl) {
-                if (direction == ReaderTurnDirection.Next) nextPageTurnStep else previousPageTurnStep
-            } else {
-                1
-            }
-
-        // A leaf can land on a spread or on a wide page (a full-width sheet), but not on a
-        // centred landscape single (cover, chapter end, the lone page beside a wide one):
-        // there is no spine under those, so such turns use the Slide path instead.
-        fun curlTurnTargetEligible(target: Int): Boolean {
-            if (!useSpreadCurl) return true
-            val targetLayout = readerPageLayout(target, pages, portrait, pageDimensions)
-            return !targetLayout.singlePage || pageDimensions.pageIsWide(target)
-        }
-
-        fun requestCurlTurn(
-            direction: ReaderTurnDirection,
-            step: Int,
-            completeWhenPastEnd: Boolean,
-            tapPosition: Offset? = null
-        ) {
-            // A slide transition (shift, boundary fallback) may be covering the curl;
-            // queue the turn and replay it once the transition finishes.
-            if (transitionSettling || activeTransition != null) {
-                queuedTurn = PendingReaderTurn(direction, step, completeWhenPastEnd)
-                return
-            }
-            val target = turnTarget(direction, step, completeWhenPastEnd)
-            if (target == null) {
-                runBoundaryAction(direction, completeWhenPastEnd)
-                return
-            }
-            val curlState = if (useSpreadCurl) spreadCurlState else portraitCurlState
-            val spreadCurl = useSpreadCurl
-            activeCurlDirection = direction
-            activeCurlTargetPage = target
-            // The tap position picks which corner leads the fold (fork quietMiddle).
-            val curlTapPosition = tapPosition?.let(::curlPointer)
-            scope.launch {
-                when (pageCurlDirection(direction)) {
-                    PageCurlTurnDirection.Forward -> curlState.next(tapPosition = curlTapPosition)
-                    PageCurlTurnDirection.Backward -> curlState.prev(tapPosition = curlTapPosition)
-                }
-                rememberZoomTurnLanding(direction)
-                landImageTurn(target)
-                if (spreadCurl) {
-                    curlState.snapTo(ReaderSpreadCurlVisualCurrent)
-                }
-                activeCurlDirection = null
-                activeCurlTargetPage = null
-            }
-        }
-
-        fun settleTransition(
-            commit: Boolean,
-            completeWhenPastEnd: Boolean
-        ) {
-            val transition = activeTransition
-            if (transition == null) {
-                val boundaryDirection = dragBoundaryDirection
-                dragBoundaryDirection = null
-                if (commit && boundaryDirection != null) {
-                    runBoundaryAction(boundaryDirection, completeWhenPastEnd)
-                }
-                transitionProgress = 0f
-                return
-            }
-
-            if (!settings.reader.image.pageTransitionAnimation) {
-                if (commit) {
-                    rememberZoomTurnLanding(transition.direction)
-                    landImageTurn(transition.targetPage, transition.spreadShift)
-                }
-                activeTransition = null
-                transitionProgress = 0f
-                transitionSettling = false
-                return
-            }
-
-            transitionSettling = true
-            scope.launch {
-                val targetProgress = if (commit) 1f else 0f
-                Animatable(transitionProgress).animateTo(
-                    targetValue = targetProgress,
-                    animationSpec = spring(
-                        dampingRatio = Spring.DampingRatioNoBouncy,
-                        stiffness = Spring.StiffnessMedium
-                    )
-                ) {
-                    transitionProgress = value
-                }
-                if (commit) {
-                    rememberZoomTurnLanding(transition.direction)
-                    landImageTurn(transition.targetPage, transition.spreadShift)
-                    withFrameNanos { }
-                }
-                activeTransition = null
-                transitionProgress = 0f
-                transitionSettling = false
-            }
-        }
-
-        fun requestSlideTurn(direction: ReaderTurnDirection, step: Int, completeWhenPastEnd: Boolean,
-                             spreadShift: Boolean = false) {
-            if (transitionSettling || activeTransition != null) {
-                queuedTurn = PendingReaderTurn(direction, step, completeWhenPastEnd, slideOnly = true, spreadShift = spreadShift)
-                return
-            }
-            val target = turnTarget(direction, step, completeWhenPastEnd)
-            if (target == null) {
-                runBoundaryAction(direction, completeWhenPastEnd)
-                return
-            }
-            if (!settings.reader.image.pageTransitionAnimation) {
-                rememberZoomTurnLanding(direction)
-                landImageTurn(target, spreadShift)
-                return
-            }
-            activeTransition = ReaderPageTransition(
-                outgoingPage = page,
-                targetPage = target,
-                direction = direction,
-                distanceFraction = readerSlideDistanceFraction(step, portrait, layout.singlePage),
-                spreadShift = spreadShift
-            )
-            transitionProgress = 0f
-            settleTransition(commit = true, completeWhenPastEnd = completeWhenPastEnd)
-        }
-
-        fun curlRouteForTurn(direction: ReaderTurnDirection, step: Int, completeWhenPastEnd: Boolean): Boolean {
-            if (!(useCurl && (useSpreadCurl || step == 1))) return false
-            val target = turnTarget(direction, step, completeWhenPastEnd)
-            // Boundary turns (null target) stay on the curl path for the edge resistance.
-            return target == null || curlTurnTargetEligible(target)
-        }
-
-        requestTurn = requestTurnLambda@{ direction, step, completeWhenPastEnd ->
-            if (curlRouteForTurn(direction, step, completeWhenPastEnd)) {
-                requestCurlTurn(direction, step, completeWhenPastEnd)
-                return@requestTurnLambda
-            }
-            requestSlideTurn(direction, step, completeWhenPastEnd)
-        }
-
-        fun requestTurnFromTap(
-            direction: ReaderTurnDirection,
-            step: Int,
-            completeWhenPastEnd: Boolean,
-            tapPosition: Offset
-        ) {
-            if (curlRouteForTurn(direction, step, completeWhenPastEnd)) {
-                requestCurlTurn(direction, step, completeWhenPastEnd, tapPosition)
-            } else {
-                requestSlideTurn(direction, step, completeWhenPastEnd)
-            }
-        }
-
-        // Spread shift (long-press / menu ±1) animates as a Slide transition in both
-        // modes: in Curl mode it draws over the still-mounted PageCurl, so there is no
-        // unmount/remount churn (the original cause of the image thrash).
-        fun requestSingleStep(direction: ReaderTurnDirection, completeWhenPastEnd: Boolean) {
-            requestSlideTurn(direction, 1, completeWhenPastEnd, spreadShift = !portrait && !layout.singlePage)
-        }
+        val turns = ReaderTurnController(
+            state = turnState,
+            scope = scope,
+            chapterTurns = chapterTurns,
+            page = { page },
+            pages = pages,
+            pageDimensions = pageDimensions,
+            layout = layout,
+            portrait = portrait,
+            rtl = rtl,
+            viewportWidthPx = viewportWidthPx,
+            showingFinalPage = showingFinalPage,
+            useCurl = useCurl,
+            useSpreadCurl = useSpreadCurl,
+            portraitCurlState = portraitCurlState,
+            spreadCurlState = spreadCurlState,
+            animate = settings.reader.image.pageTransitionAnimation,
+            minimumFlingVelocity = minimumFlingVelocity,
+            isZoomed = { zoomPan.zoomed },
+            onLand = ::landImageTurn
+        )
 
         ReaderKeyEffect(
             readingDirection = readingDirection,
             volumeKeys = settings.reader.common.turnPagesWithVolumeKeys,
             isBlocked = {
                 showReaderMenu || zoomPan.zoomed || chapterSwitching ||
-                    closeDragOffsetY != 0f || curlDragStartPointer != null ||
-                    dragBoundaryDirection != null || boundaryDragDirection != null ||
-                    (activeTransition != null && !transitionSettling) ||
+                    closeDragOffsetY != 0f || turnState.curlDragStartPointer != null ||
+                    turnState.dragBoundaryDirection != null || turnState.boundaryDragDirection != null ||
+                    (turnState.activeTransition != null && !turnState.transitionSettling) ||
                     (vertical && (!verticalBoundariesEnabled || verticalListState.isScrollInProgress))
             },
             onTurn = { direction ->
@@ -1305,10 +1059,10 @@ fun ReaderScreen(
                             )
                         }
                     }
-                } else if (chapterBoundary != null) {
-                    turnChapterBoundary(direction)
+                } else if (turnState.chapterBoundary != null) {
+                    chapterTurns.turnBoundary(direction)
                 } else {
-                    requestTurn(
+                    turns.requestTurn(
                         direction,
                         if (direction == ReaderTurnDirection.Next) nextPageTurnStep else previousPageTurnStep,
                         direction == ReaderTurnDirection.Next && showingFinalPage
@@ -1317,186 +1071,13 @@ fun ReaderScreen(
             }
         )
 
-        LaunchedEffect(activeTransition, transitionSettling, queuedTurn, page) {
-            val pending = queuedTurn
-            if (activeTransition == null && !transitionSettling && pending != null) {
-                queuedTurn = null
-                if (pending.slideOnly) {
-                    requestSlideTurn(pending.direction, pending.step, pending.completeWhenPastEnd, pending.spreadShift)
-                } else {
-                    requestTurn(pending.direction, pending.step, pending.completeWhenPastEnd)
-                }
-            }
-        }
-
-        fun beginTurnDrag(direction: ReaderTurnDirection, pointer: Offset) {
-            if (useCurl) {
-                curlDragStartPointer = pointer
-                curlDragProgress = 0f
-                return
-            }
-        }
-
-        fun updateTurnDrag(direction: ReaderTurnDirection, progress: Float, pointer: Offset) {
-            if (useCurl) {
-                // Ignore new curl drags only while a SETTLING slide transition covers the
-                // curl (shift / tap fallback animating, a few hundred ms). A drag-driven
-                // fallback transition has transitionSettling == false and must keep
-                // receiving its own drag frames through the fall-through below.
-                if (activeCurlDirection == null && transitionSettling) return
-                var fallThroughToSlide = false
-                if (activeCurlDirection != direction) {
-                    val step = curlTurnStep(direction)
-                    val target = turnTarget(direction, step, direction == ReaderTurnDirection.Next && showingFinalPage)
-                    if (target != null && !curlTurnTargetEligible(target)) {
-                        // Turning towards a centred landscape single: this drag runs as a
-                        // Slide transition below instead of a leaf curl.
-                        fallThroughToSlide = true
-                    } else {
-                    dragBoundaryDirection = if (target == null) direction else null
-                    activeCurlDirection = direction
-                    activeCurlTargetPage = target
-                    val start = curlDragStartPointer ?: pointer
-                    if (target != null) {
-                        val curlState = if (useSpreadCurl) spreadCurlState else portraitCurlState
-                        val spreadCurl = useSpreadCurl
-                        // The spike validated PageEdge for the spread leaf (paper edge anchored
-                        // to the finger, crease at the midpoint, stops at the spine on its own)
-                        // and the library default for portrait single pages (Stage 1 feel).
-                        val pointerBehavior = if (spreadCurl) {
-                            PageCurlConfig.DragInteraction.PointerBehavior.PageEdge
-                        } else {
-                            PageCurlConfig.DragInteraction.PointerBehavior.Default
-                        }
-                        scope.launch {
-                            if (spreadCurl) {
-                                curlState.snapTo(ReaderSpreadCurlVisualCurrent)
-                            }
-                            if (curlState.beginTurn(pageCurlDirection(direction), curlPointer(start), pointerBehavior)) {
-                                curlState.dragTurnTo(curlPointer(pointer))
-                            }
-                        }
-                    }
-                    }
-                } else {
-                    val curlState = if (useSpreadCurl) spreadCurlState else portraitCurlState
-                    scope.launch {
-                        curlState.dragTurnTo(curlPointer(pointer))
-                    }
-                }
-                if (!fallThroughToSlide) {
-                    curlDragProgress = progress
-                    return
-                }
-            }
-            if (transitionSettling) return
-            if (activeTransition?.direction != direction) {
-                val step = if (direction == ReaderTurnDirection.Next) {
-                    nextPageTurnStep
-                } else {
-                    previousPageTurnStep
-                }
-                val completeAtBoundary = direction == ReaderTurnDirection.Next && showingFinalPage
-                val target = turnTarget(direction, step, completeAtBoundary)
-                activeTransition = target?.let {
-                    ReaderPageTransition(
-                        page,
-                        it,
-                        direction,
-                        distanceFraction = readerSlideDistanceFraction(step, portrait, layout.singlePage)
-                    )
-                }
-                dragBoundaryDirection = if (target == null) direction else null
-            }
-            transitionProgress = progress
-        }
-
-        fun settleTurnDrag(velocityX: Float) {
-            val curlDirection = activeCurlDirection
-            if (useCurl && curlDirection != null) {
-                val commit = shouldCommitReaderTurn(
-                    progress = curlDragProgress,
-                    velocityX = velocityX,
-                    direction = curlDirection,
-                    rightToLeft = rtl,
-                    minimumFlingVelocity = minimumFlingVelocity
-                )
-                val boundaryDirection = dragBoundaryDirection
-                val step = curlTurnStep(curlDirection)
-                val target = turnTarget(
-                    curlDirection,
-                    step,
-                    curlDirection == ReaderTurnDirection.Next && showingFinalPage
-                )
-                val curlState = if (useSpreadCurl) spreadCurlState else portraitCurlState
-                val spreadCurl = useSpreadCurl
-                activeCurlDirection = null
-                curlDragStartPointer = null
-                curlDragProgress = 0f
-                dragBoundaryDirection = null
-                // Keep the in-flight target through the settle animation (commit or cancel):
-                // the revealed area under the flap must keep showing the incoming spread
-                // while the paper returns, or the content pops at release.
-                activeCurlTargetPage = target
-                if (commit && boundaryDirection != null) {
-                    activeCurlTargetPage = null
-                    runBoundaryAction(
-                        boundaryDirection,
-                        completeWhenPastEnd = boundaryDirection == ReaderTurnDirection.Next && showingFinalPage
-                    )
-                    return
-                }
-                scope.launch {
-                    curlState.settleTurn(commit)
-                    if (commit) {
-                        rememberZoomTurnLanding(curlDirection)
-                        target?.let { landImageTurn(it) }
-                    }
-                    if (spreadCurl) {
-                        curlState.snapTo(ReaderSpreadCurlVisualCurrent)
-                    }
-                    activeCurlTargetPage = null
-                }
-                return
-            }
-            settleTransition(
-                commit = shouldCommitReaderTurn(
-                    progress = transitionProgress,
-                    velocityX = velocityX,
-                    direction = activeTransition?.direction ?: dragBoundaryDirection,
-                    rightToLeft = rtl,
-                    minimumFlingVelocity = minimumFlingVelocity
-                ),
-                completeWhenPastEnd = dragBoundaryDirection == ReaderTurnDirection.Next &&
-                    showingFinalPage
-            )
-        }
-
-        fun cancelTurnDrag() {
-            if (useCurl && activeCurlDirection != null) {
-                val curlState = if (useSpreadCurl) spreadCurlState else portraitCurlState
-                val spreadCurl = useSpreadCurl
-                activeCurlDirection = null
-                // activeCurlTargetPage stays as set by the drag so the revealed area keeps
-                // showing the incoming spread while the paper settles back; cleared below.
-                curlDragStartPointer = null
-                curlDragProgress = 0f
-                dragBoundaryDirection = null
-                scope.launch {
-                    curlState.settleTurn(commit = false)
-                    if (spreadCurl) {
-                        curlState.snapTo(ReaderSpreadCurlVisualCurrent)
-                    }
-                    activeCurlTargetPage = null
-                }
-                return
-            }
-            settleTransition(commit = false, completeWhenPastEnd = false)
+        LaunchedEffect(turnState.activeTransition, turnState.transitionSettling, turnState.queuedTurn, page) {
+            turns.replayQueuedTurn()
         }
 
         LaunchedEffect(
             currentChapterId,
-            activeTransition?.targetPage,
+            turnState.activeTransition?.targetPage,
             pages,
             portrait,
             pageDimensions,
@@ -1505,7 +1086,7 @@ fun ReaderScreen(
             invertMode,
             invertWhiteThreshold
         ) {
-            val targetPage = activeTransition?.targetPage ?: return@LaunchedEffect
+            val targetPage = turnState.activeTransition?.targetPage ?: return@LaunchedEffect
             if (offlineChapter != null || pages <= 0) return@LaunchedEffect
             val targets = prefetchTargetsFor(
                 readerVisiblePageIndices(
@@ -1536,7 +1117,7 @@ fun ReaderScreen(
             Text("Error: $error", color = Color.Red, modifier = Modifier.padding(12.dp))
         }
 
-        val transition = activeTransition
+        val transition = turnState.activeTransition
         val transitionVisible =
             transition != null && settings.reader.image.pageTransitionAnimation
         val visibleRetryPages = if (vertical) {
@@ -1548,8 +1129,8 @@ fun ReaderScreen(
         }
         ReaderPageRetryEffects(pageRetryState, visibleRetryPages, enabled = offlineChapter == null)
         val retryTargets = if (!vertical && offlineChapter == null && !zoomPanEnabled &&
-            activeTransition == null && activeCurlDirection == null && !transitionSettling &&
-            !showReaderMenu && closeDragOffsetY == 0f && chapterBoundary == null
+            turnState.activeTransition == null && turnState.activeCurlDirection == null && !turnState.transitionSettling &&
+            !showReaderMenu && closeDragOffsetY == 0f && turnState.chapterBoundary == null
         ) {
             readerPageRetryTargets(
                 if (layout.singlePage) listOf(page) else listOf(spreadPages.leftPage, spreadPages.rightPage),
@@ -1641,7 +1222,7 @@ fun ReaderScreen(
                 )
             } else {
             CompositionLocalProvider(LocalReaderImageZoomMotion provides
-                ReaderImageZoomMotion(totalZoomScale, zoomPan.offsetX, zoomPan.offsetY, activeTransition)) {
+                ReaderImageZoomMotion(totalZoomScale, zoomPan.offsetX, zoomPan.offsetY, turnState.activeTransition)) {
             // Keep PageCurl mounted whenever the curl mode is active (not just during a
             // turn): the neighbour pages it composes at rest are exactly the images the
             // next turn needs, so the gesture starts warm instead of kicking off image
@@ -1690,8 +1271,9 @@ fun ReaderScreen(
                 // During a turn the under/flap pages come from the in-flight target; at rest
                 // they pre-render the forward target spread (the likely next turn), which
                 // warms its images while the reader sits on the current spread.
-                val forwardRestTargetPage = turnTarget(ReaderTurnDirection.Next, nextPageTurnStep, false) ?: page
-                val underPage = activeCurlTargetPage ?: forwardRestTargetPage
+                val forwardRestTargetPage =
+                    readerTurnTargetPage(page, pages, ReaderTurnDirection.Next, nextPageTurnStep, false) ?: page
+                val underPage = turnState.activeCurlTargetPage ?: forwardRestTargetPage
                 PageCurl(
                     count = ReaderSpreadCurlVisualPageCount,
                     state = spreadCurlState,
@@ -1836,7 +1418,7 @@ fun ReaderScreen(
             // curl or nothing), fully covering it with its two opaque pages.
             if (transitionVisible) {
                 requireNotNull(transition)
-                val progress = transitionProgress.coerceIn(0f, 1f)
+                val progress = turnState.transitionProgress.coerceIn(0f, 1f)
                 val physicalSign = readerTurnPhysicalSign(rtl, transition.direction)
                 val slideDistancePx = viewportWidthPx * transition.distanceFraction
                 val targetOffsetX = if (zoomPanEnabled) {
@@ -1967,171 +1549,153 @@ fun ReaderScreen(
         }
 
         }
-        if (!vertical && chapterBoundary == null) {
+        if (!vertical && turnState.chapterBoundary == null) {
             key(page, rtl, nextPageTurnStep, previousPageTurnStep, showingFinalPage) {
                 ReaderTapLayer(
-                rightToLeft = rtl,
-                onNextSpread = { position ->
-                    requestTurnFromTap(ReaderTurnDirection.Next, nextPageTurnStep, showingFinalPage, position)
-                },
-                onPreviousSpread = { position ->
-                    requestTurnFromTap(ReaderTurnDirection.Previous, previousPageTurnStep, false, position)
-                },
-                onNextSingle = {
-                    requestSingleStep(ReaderTurnDirection.Next, page >= pages - 1)
-                },
-                onPreviousSingle = {
-                    requestSingleStep(ReaderTurnDirection.Previous, false)
-                },
-                onCenterTap = { showReaderMenu = !showReaderMenu },
-                turnVisualDistancePx = turnVisualDistancePx,
-                retryTargets = retryTargets,
-                onRetryPage = { pageRetryState.activate(it) },
-                zoomPanEnabled = zoomPanEnabled,
-                panOffsetX = zoomPan.offsetX,
-                panOffsetY = zoomPan.offsetY,
-                panMaxX = panBounds.maxX,
-                panMaxY = panBounds.maxY,
-                onPan = { x, y ->
-                    zoomAnimationJob?.cancel()
-                    zoomPan = zoomPan.copy(offsetX = x, offsetY = y)
-                },
-                onTurnDragStart = ::beginTurnDrag,
-                onTurnDrag = ::updateTurnDrag,
-                onTurnDragEnd = ::settleTurnDrag,
-                onTurnDragCancel = ::cancelTurnDrag,
-                directionLockEnabled = useCurl,
-                closeSwipeEnabled = activeTransition == null &&
-                    activeCurlDirection == null &&
-                    !transitionSettling &&
-                    !showReaderMenu,
-                closeVisualDistancePx = viewportHeightPx,
-                onCloseDrag = { offset ->
-                    closeAnimationJob?.cancel()
-                    closeDragOffsetY = offset
-                },
-                onCloseDragEnd = { commit ->
-                    closeAnimationJob?.cancel()
-                    closeAnimationJob = scope.launch {
-                        val start = closeDragOffsetY
-                        val target = if (commit) viewportHeightPx else 0f
-                        Animatable(start).animateTo(
-                            targetValue = target,
-                            animationSpec = spring(
-                                dampingRatio = Spring.DampingRatioNoBouncy,
-                                stiffness = Spring.StiffnessMedium
+                    ReaderGestureConfig(
+                        rightToLeft = rtl,
+                        onNextSpread = { position ->
+                            turns.requestTurn(ReaderTurnDirection.Next, nextPageTurnStep, showingFinalPage, position)
+                        },
+                        onPreviousSpread = { position ->
+                            turns.requestTurn(ReaderTurnDirection.Previous, previousPageTurnStep, false, position)
+                        },
+                        onNextSingle = {
+                            turns.requestSingleStep(ReaderTurnDirection.Next, page >= pages - 1)
+                        },
+                        onPreviousSingle = {
+                            turns.requestSingleStep(ReaderTurnDirection.Previous, false)
+                        },
+                        onCenterTap = { showReaderMenu = !showReaderMenu },
+                        turnVisualDistancePx = turnVisualDistancePx,
+                        retryTargets = retryTargets,
+                        onRetryPage = { pageRetryState.activate(it) },
+                        zoomPanEnabled = zoomPanEnabled,
+                        panOffsetX = zoomPan.offsetX,
+                        panOffsetY = zoomPan.offsetY,
+                        panMaxX = panBounds.maxX,
+                        panMaxY = panBounds.maxY,
+                        onPan = { x, y ->
+                            zoomAnimationJob?.cancel()
+                            zoomPan = zoomPan.copy(offsetX = x, offsetY = y)
+                        },
+                        onTurnDragStart = { _, pointer -> turns.beginDrag(pointer) },
+                        onTurnDrag = turns::updateDrag,
+                        onTurnDragEnd = turns::settleDrag,
+                        onTurnDragCancel = turns::cancelDrag,
+                        directionLockEnabled = useCurl,
+                        closeSwipeEnabled = turnState.activeTransition == null &&
+                            turnState.activeCurlDirection == null &&
+                            !turnState.transitionSettling &&
+                            !showReaderMenu,
+                        closeVisualDistancePx = viewportHeightPx,
+                        onCloseDrag = { offset ->
+                            closeAnimationJob?.cancel()
+                            closeDragOffsetY = offset
+                        },
+                        onCloseDragEnd = { commit ->
+                            closeAnimationJob?.cancel()
+                            closeAnimationJob = scope.launch {
+                                val start = closeDragOffsetY
+                                val target = if (commit) viewportHeightPx else 0f
+                                Animatable(start).animateTo(
+                                    targetValue = target,
+                                    animationSpec = spring(
+                                        dampingRatio = Spring.DampingRatioNoBouncy,
+                                        stiffness = Spring.StiffnessMedium
+                                    )
+                                ) {
+                                    closeDragOffsetY = value
+                                }
+                                if (commit) {
+                                    closeReader()
+                                } else {
+                                    closeDragOffsetY = 0f
+                                }
+                            }
+                        },
+                        onCloseDragCancel = {
+                            closeAnimationJob?.cancel()
+                            closeAnimationJob = scope.launch {
+                                Animatable(closeDragOffsetY).animateTo(
+                                    targetValue = 0f,
+                                    animationSpec = spring(
+                                        dampingRatio = Spring.DampingRatioNoBouncy,
+                                        stiffness = Spring.StiffnessMedium
+                                    )
+                                ) {
+                                    closeDragOffsetY = value
+                                }
+                                closeDragOffsetY = 0f
+                            }
+                        },
+                        onDoubleTap = {
+                            val start = zoomPan
+                            val target = start.withDoubleTapZoom(
+                                tapPosition = it,
+                                baseZoomScale = baseZoomScale,
+                                viewportWidthPx = viewportWidthPx,
+                                viewportHeightPx = viewportHeightPx,
+                                initialState = initialZoomPanState
                             )
-                        ) {
-                            closeDragOffsetY = value
-                        }
-                        if (commit) {
-                            closeReader()
-                        } else {
-                            closeDragOffsetY = 0f
-                        }
-                    }
-                },
-                onCloseDragCancel = {
-                    closeAnimationJob?.cancel()
-                    closeAnimationJob = scope.launch {
-                        Animatable(closeDragOffsetY).animateTo(
-                            targetValue = 0f,
-                            animationSpec = spring(
-                                dampingRatio = Spring.DampingRatioNoBouncy,
-                                stiffness = Spring.StiffnessMedium
+                            zoomAnimationJob?.cancel()
+                            zoomAnimationJob = scope.launch {
+                                Animatable(0f).animateTo(
+                                    targetValue = 1f,
+                                    animationSpec = spring(
+                                        dampingRatio = Spring.DampingRatioNoBouncy,
+                                        stiffness = Spring.StiffnessMediumLow
+                                    )
+                                ) {
+                                    zoomPan = start.lerpTo(target, value)
+                                }
+                                zoomPan = target
+                            }
+                        },
+                        onTransform = { zoomChange, panChange, focalPoint ->
+                            zoomAnimationJob?.cancel()
+                            zoomPan = zoomPan.withTransform(
+                                zoomChange = zoomChange,
+                                panChange = panChange,
+                                focalPoint = focalPoint,
+                                baseZoomScale = baseZoomScale,
+                                viewportWidthPx = viewportWidthPx,
+                                viewportHeightPx = viewportHeightPx
                             )
-                        ) {
-                            closeDragOffsetY = value
                         }
-                        closeDragOffsetY = 0f
-                    }
-                },
-                onDoubleTap = {
-                    val start = zoomPan
-                    val target = start.withDoubleTapZoom(
-                        tapPosition = it,
-                        baseZoomScale = baseZoomScale,
-                        viewportWidthPx = viewportWidthPx,
-                        viewportHeightPx = viewportHeightPx,
-                        initialState = initialZoomPanState
                     )
-                    zoomAnimationJob?.cancel()
-                    zoomAnimationJob = scope.launch {
-                        Animatable(0f).animateTo(
-                            targetValue = 1f,
-                            animationSpec = spring(
-                                dampingRatio = Spring.DampingRatioNoBouncy,
-                                stiffness = Spring.StiffnessMediumLow
-                            )
-                        ) {
-                            zoomPan = start.lerpTo(target, value)
-                        }
-                        zoomPan = target
-                    }
-                },
-                onTransform = { zoomChange, panChange, focalPoint ->
-                    zoomAnimationJob?.cancel()
-                    zoomPan = zoomPan.withTransform(
-                        zoomChange = zoomChange,
-                        panChange = panChange,
-                        focalPoint = focalPoint,
-                        baseZoomScale = baseZoomScale,
-                        viewportWidthPx = viewportWidthPx,
-                        viewportHeightPx = viewportHeightPx
-                    )
-                }
                 )
             }
         } else if (!vertical) {
             ReaderTapLayer(
-                rightToLeft = rtl,
-                onNextSpread = { turnChapterBoundary(ReaderTurnDirection.Next) },
-                onPreviousSpread = { turnChapterBoundary(ReaderTurnDirection.Previous) },
-                onNextSingle = { turnChapterBoundary(ReaderTurnDirection.Next) },
-                onPreviousSingle = { turnChapterBoundary(ReaderTurnDirection.Previous) },
-                onCenterTap = {},
-                turnVisualDistancePx = turnVisualDistancePx,
-                onTurnDragStart = { direction, _ ->
-                    boundaryDragDirection = direction
-                    boundaryDragProgress = 0f
-                },
-                onTurnDrag = { direction, progress, _ ->
-                    boundaryDragDirection = direction
-                    boundaryDragProgress = progress
-                },
-                onTurnDragEnd = { velocityX ->
-                    val direction = boundaryDragDirection
-                    if (direction != null && shouldCommitReaderTurn(
-                            progress = boundaryDragProgress,
-                            velocityX = velocityX,
-                            direction = direction,
-                            rightToLeft = rtl,
-                            minimumFlingVelocity = minimumFlingVelocity
-                        )) {
-                        turnChapterBoundary(direction)
-                    }
-                    boundaryDragDirection = null
-                    boundaryDragProgress = 0f
-                },
-                onTurnDragCancel = {
-                    boundaryDragDirection = null
-                    boundaryDragProgress = 0f
-                }
+                ReaderGestureConfig(
+                    rightToLeft = rtl,
+                    onNextSpread = { chapterTurns.turnBoundary(ReaderTurnDirection.Next) },
+                    onPreviousSpread = { chapterTurns.turnBoundary(ReaderTurnDirection.Previous) },
+                    onNextSingle = { chapterTurns.turnBoundary(ReaderTurnDirection.Next) },
+                    onPreviousSingle = { chapterTurns.turnBoundary(ReaderTurnDirection.Previous) },
+                    onCenterTap = {},
+                    turnVisualDistancePx = turnVisualDistancePx,
+                    onTurnDragStart = { direction, _ -> chapterTurns.updateBoundaryDrag(direction, 0f) },
+                    onTurnDrag = { direction, progress, _ -> chapterTurns.updateBoundaryDrag(direction, progress) },
+                    onTurnDragEnd = chapterTurns::settleBoundaryDrag,
+                    onTurnDragCancel = turnState::resetChapterBoundaryDrag
+                )
             )
         }
 
-        chapterBoundary?.let { boundary ->
+        turnState.chapterBoundary?.let { boundary ->
             ReaderChapterBoundaryScreen(
                 seriesName = seriesName,
                 boundary = boundary,
                 switching = chapterSwitching,
                 hasError = error != null,
-                onContinue = ::continueFromChapterBoundary,
+                onContinue = chapterTurns::continueFromBoundary,
                 onBackToSeries = ::closeReader
             )
         }
 
-        if (showReaderMenu && chapterBoundary == null && showImageContents && imageContents != null) {
+        if (showReaderMenu && turnState.chapterBoundary == null && showImageContents && imageContents != null) {
             BackHandler { showImageContents = false }
             val lastVisiblePage = readerVisiblePageIndices(page, pages, portrait || vertical, pageDimensions)
                 .lastOrNull() ?: page
@@ -2149,7 +1713,7 @@ fun ReaderScreen(
                 },
                 modifier = Modifier.pointerInput(Unit) { detectTapGestures {} }
             )
-        } else if (showReaderMenu && chapterBoundary == null) {
+        } else if (showReaderMenu && turnState.chapterBoundary == null) {
             val location = ReaderJumpLocation(page)
             val returnTarget = jumpBack.target(location)?.takeIf {
                 it.page in 0 until pages && (vertical || pagedJumpLanding(it.page) != page)
@@ -2195,10 +1759,10 @@ fun ReaderScreen(
                     persistSessionPreferences()
                 },
                 onNextSingle = {
-                    requestSingleStep(ReaderTurnDirection.Next, page >= pages - 1)
+                    turns.requestSingleStep(ReaderTurnDirection.Next, page >= pages - 1)
                 },
                 onPreviousSingle = {
-                    requestSingleStep(ReaderTurnDirection.Previous, false)
+                    turns.requestSingleStep(ReaderTurnDirection.Previous, false)
                 },
                 onJumpToPage = { jumpToImagePage(it) },
                 jumpBackPage = returnTarget?.page,
