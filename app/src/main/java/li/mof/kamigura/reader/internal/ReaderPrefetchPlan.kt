@@ -82,17 +82,20 @@ internal fun readerVerticalPrefetchSize(
     )
 }
 
-/** Internal to reader, not for external use. */
-internal fun readerPrefetchSlotWidthPx(
+internal fun readerPagedPrefetchSize(
     page: Int,
     pageCount: Int,
     portrait: Boolean,
     pageDimensions: Map<Int, FileDimensionDto>,
-    viewportWidthPx: Float
-): Int {
+    viewportWidthPx: Float,
+    viewportHeightPx: Float
+): ReaderPrefetchSize {
     val layout = readerPageLayout(page, pageCount, portrait, pageDimensions)
     val width = if (layout.singlePage) viewportWidthPx else viewportWidthPx / 2f
-    return width.roundToInt().coerceAtLeast(1)
+    return ReaderPrefetchSize(
+        width = width.roundToInt().coerceAtLeast(1),
+        height = viewportHeightPx.roundToInt().coerceAtLeast(1)
+    )
 }
 
 /** Internal to reader, not for external use. */

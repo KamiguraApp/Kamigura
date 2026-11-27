@@ -5,8 +5,8 @@ import li.mof.kamigura.download.compareNaturalFileNames
 import li.mof.kamigura.cache.imageCacheBudget
 import li.mof.kamigura.cache.imageCacheScope
 import li.mof.kamigura.cache.stableKavitaImageCacheKey
-import li.mof.kamigura.reader.readerPrefetchMemoryPlan
-import li.mof.kamigura.reader.readerPrefetchPageIndices
+import li.mof.kamigura.reader.internal.readerPrefetchMemoryPlan
+import li.mof.kamigura.reader.internal.readerPrefetchPageIndices
 import li.mof.kamigura.reader.ReaderSessionPreferenceCache
 import li.mof.kamigura.reader.ReaderSessionPreferences
 import li.mof.kamigura.reader.ReaderSessionPreferenceTtlMillis

@@ -77,7 +77,6 @@ import li.mof.kamigura.UserReadingProfileDto
 import li.mof.kamigura.download.OfflineChapter
 import li.mof.kamigura.download.OfflineIssueRepository
 import li.mof.kamigura.reader.internal.ReaderInvertCacheKey
-import li.mof.kamigura.reader.internal.ReaderPrefetchTarget
 import li.mof.kamigura.reader.internal.ReaderFullscreenEffect
 import li.mof.kamigura.reader.internal.ReaderKeepScreenOnEffect
 import li.mof.kamigura.reader.internal.ReaderKeyEffect
@@ -112,18 +111,14 @@ import li.mof.kamigura.reader.internal.LocalReaderImageZoomMotion
 import li.mof.kamigura.reader.internal.ReaderImageZoomMotion
 import li.mof.kamigura.reader.internal.readerLoadErrorMessage
 import li.mof.kamigura.reader.internal.pageIsWide
-import li.mof.kamigura.reader.internal.preAnalyzeReaderPages
-import li.mof.kamigura.reader.internal.prefetchReaderPages
 import li.mof.kamigura.reader.internal.readerPageLayout
 import li.mof.kamigura.reader.internal.readerJumpLandingPage
 import li.mof.kamigura.reader.internal.readerPanBoundsPx
-import li.mof.kamigura.reader.internal.readerEstimatedDecodeBytes
 import li.mof.kamigura.reader.internal.readerChapterEntry
 import li.mof.kamigura.reader.internal.readerChapterNeighbors
 import li.mof.kamigura.reader.internal.readerChapterSequence
-import li.mof.kamigura.reader.internal.readerPrefetchMemoryPlan
+import li.mof.kamigura.reader.internal.readerPagedPrefetchSize
 import li.mof.kamigura.reader.internal.readerPrefetchPageIndicesAround
-import li.mof.kamigura.reader.internal.readerPrefetchSlotWidthPx
 import li.mof.kamigura.reader.internal.readerVerticalPrefetchPageIndicesAround
 import li.mof.kamigura.reader.internal.readerVerticalPrefetchSize
 import li.mof.kamigura.reader.internal.readerVisiblePageIndices
@@ -139,7 +134,6 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
-import kotlin.math.roundToInt
 
 private val ReaderPreferenceWriteScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 private const val ReaderSpreadCurlVisualPageCount = 3
@@ -799,75 +793,9 @@ fun ReaderScreen(
             portraitCurlConfig.backPageContentAlpha = portraitBackPageContentAlpha
             spreadCurlConfig.backPageColor = curlBackPageColor
         }
-        fun prefetchTargetsFor(
-            indices: List<Int>,
-            forceMemory: Boolean = false
-        ): List<ReaderPrefetchTarget> {
-            val rawTargets = indices.mapNotNull { index ->
-                val model = pageModel(index) as? String ?: return@mapNotNull null
-                val targetWidth = readerPrefetchSlotWidthPx(
-                    page = index,
-                    pageCount = pages,
-                    portrait = portrait,
-                    pageDimensions = pageDimensions,
-                    viewportWidthPx = viewportWidthPx
-                )
-                index to ReaderPrefetchTarget(
-                    model = model,
-                    targetWidth = targetWidth,
-                    targetHeight = viewportHeightPx.roundToInt().coerceAtLeast(1)
-                )
-            }
-            val memoryPlan = if (forceMemory) {
-                rawTargets.map { true }
-            } else {
-                readerPrefetchMemoryPlan(
-                    estimatedBytes = rawTargets.map { (targetPage, target) ->
-                        readerEstimatedDecodeBytes(
-                            page = targetPage,
-                            pageDimensions = pageDimensions,
-                            targetWidth = target.targetWidth,
-                            targetHeight = target.targetHeight
-                        )
-                    },
-                    memoryCacheMaxBytes = activeImageLoader.memoryCache?.maxSize?.toLong() ?: 0L
-                )
-            }
-            return rawTargets.mapIndexedNotNull { index, (_, target) ->
-                target.takeIf { memoryPlan[index] }
-            }
-        }
-        fun verticalPrefetchTargetsFor(indices: List<Int>): List<ReaderPrefetchTarget> {
-            val fallbackAspectRatio = viewportWidthPx / viewportHeightPx.coerceAtLeast(1f)
-            val rawTargets = indices.mapNotNull { index ->
-                val model = pageModel(index) as? String ?: return@mapNotNull null
-                val size = readerVerticalPrefetchSize(
-                    page = index,
-                    pageDimensions = pageDimensions,
-                    viewportWidthPx = viewportWidthPx,
-                    fallbackAspectRatio = fallbackAspectRatio
-                )
-                index to ReaderPrefetchTarget(
-                    model = model,
-                    targetWidth = size.width,
-                    targetHeight = size.height
-                )
-            }
-            val memoryPlan = readerPrefetchMemoryPlan(
-                estimatedBytes = rawTargets.map { (targetPage, target) ->
-                    readerEstimatedDecodeBytes(
-                        page = targetPage,
-                        pageDimensions = pageDimensions,
-                        targetWidth = target.targetWidth,
-                        targetHeight = target.targetHeight
-                    )
-                },
-                memoryCacheMaxBytes = activeImageLoader.memoryCache?.maxSize?.toLong() ?: 0L
-            )
-            return rawTargets.mapIndexedNotNull { index, (_, target) ->
-                target.takeIf { memoryPlan[index] }
-            }
-        }
+        fun pagedPrefetchSize(index: Int) = readerPagedPrefetchSize(
+            index, pages, portrait, pageDimensions, viewportWidthPx, viewportHeightPx
+        )
         LaunchedEffect(
             currentChapterId,
             page,
@@ -884,36 +812,31 @@ fun ReaderScreen(
             invertWhiteThreshold
         ) {
             if (offlineChapter != null || pages <= 0) return@LaunchedEffect
-            val targets = if (vertical) {
-                val indices = readerVerticalPrefetchPageIndicesAround(
+            val indices = if (vertical) {
+                readerVerticalPrefetchPageIndicesAround(
                     page = page,
                     pageCount = pages,
                     pagesAhead = settings.reader.image.prefetchTurns
                 )
-                verticalPrefetchTargetsFor(indices)
             } else {
-                val indices = readerPrefetchPageIndicesAround(
+                readerPrefetchPageIndicesAround(
                     page = page,
                     pageCount = pages,
                     portrait = portrait,
                     pageDimensions = pageDimensions,
                     turns = settings.reader.image.prefetchTurns
                 )
-                prefetchTargetsFor(indices)
             }
-            prefetchReaderPages(
-                context = ctx,
-                imageLoader = activeImageLoader,
-                targets = targets
-            )
-            if (invertMode == InvertMode.Smart) {
-                preAnalyzeReaderPages(
-                    context = ctx,
-                    imageLoader = activeImageLoader,
-                    models = targets.map { it.model }.distinct(),
-                    whiteThreshold = invertWhiteThreshold,
-                    invertDecisionCache = invertDecisionCache
-                )
+            val fallbackAspectRatio = viewportWidthPx / viewportHeightPx.coerceAtLeast(1f)
+            val targets = buildReaderPrefetchTargets(
+                indices, pageDimensions, activeImageLoader.memoryCache?.maxSize?.toLong() ?: 0L,
+                pageModel = ::pageModel
+            ) { index ->
+                if (vertical) readerVerticalPrefetchSize(index, pageDimensions, viewportWidthPx, fallbackAspectRatio)
+                else pagedPrefetchSize(index)
+            }
+            prefetchReaderTargets(ctx, activeImageLoader, targets, invertWhiteThreshold, invertDecisionCache) {
+                invertMode == InvertMode.Smart
             }
         }
         val showingFinalPage = if (layout.singlePage) {
@@ -1088,28 +1011,21 @@ fun ReaderScreen(
         ) {
             val targetPage = turnState.activeTransition?.targetPage ?: return@LaunchedEffect
             if (offlineChapter != null || pages <= 0) return@LaunchedEffect
-            val targets = prefetchTargetsFor(
+            val targets = buildReaderPrefetchTargets(
                 readerVisiblePageIndices(
                     page = targetPage,
                     pageCount = pages,
                     portrait = portrait,
                     pageDimensions = pageDimensions
                 ),
-                forceMemory = true
+                pageDimensions = pageDimensions,
+                memoryCacheMaxBytes = 0L,
+                pageModel = ::pageModel,
+                forceMemory = true,
+                sizeForPage = ::pagedPrefetchSize
             )
-            prefetchReaderPages(
-                context = ctx,
-                imageLoader = activeImageLoader,
-                targets = targets
-            )
-            if (invertMode == InvertMode.Smart) {
-                preAnalyzeReaderPages(
-                    context = ctx,
-                    imageLoader = activeImageLoader,
-                    models = targets.map { it.model }.distinct(),
-                    whiteThreshold = invertWhiteThreshold,
-                    invertDecisionCache = invertDecisionCache
-                )
+            prefetchReaderTargets(ctx, activeImageLoader, targets, invertWhiteThreshold, invertDecisionCache) {
+                invertMode == InvertMode.Smart
             }
         }
 
