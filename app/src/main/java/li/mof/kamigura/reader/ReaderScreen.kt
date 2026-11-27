@@ -11,16 +11,12 @@ import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -56,7 +52,6 @@ import coil.imageLoader
 import eu.wewox.pagecurl.ExperimentalPageCurlApi
 import eu.wewox.pagecurl.config.PageCurlConfig
 import eu.wewox.pagecurl.config.rememberPageCurlConfig
-import eu.wewox.pagecurl.page.PageCurl
 import eu.wewox.pagecurl.page.PageCurlState
 import li.mof.kamigura.AppSettings
 import li.mof.kamigura.AppSettingsStore
@@ -87,7 +82,7 @@ import li.mof.kamigura.reader.internal.ReaderMenuOverlay
 import li.mof.kamigura.reader.internal.ReaderBookmarks
 import li.mof.kamigura.reader.internal.readerCanManageBookmarks
 import li.mof.kamigura.reader.internal.ReaderLoadingScreen
-import li.mof.kamigura.reader.internal.ReaderPageView
+import li.mof.kamigura.reader.internal.ReaderPageInputs
 import li.mof.kamigura.reader.internal.ReaderPageRetryState
 import li.mof.kamigura.reader.internal.ReaderPageRetryEffects
 import li.mof.kamigura.reader.internal.ReaderRetryWidth
@@ -107,8 +102,6 @@ import li.mof.kamigura.reader.novel.NovelReaderScreen
 import li.mof.kamigura.reader.novel.NovelContents
 import li.mof.kamigura.reader.novel.NovelContentsScreen
 import li.mof.kamigura.reader.novel.currentNovelContentsEntry
-import li.mof.kamigura.reader.internal.LocalReaderImageZoomMotion
-import li.mof.kamigura.reader.internal.ReaderImageZoomMotion
 import li.mof.kamigura.reader.internal.readerLoadErrorMessage
 import li.mof.kamigura.reader.internal.pageIsWide
 import li.mof.kamigura.reader.internal.readerPageLayout
@@ -136,7 +129,6 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 private val ReaderPreferenceWriteScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-private const val ReaderSpreadCurlVisualPageCount = 3
 private const val ReaderSpreadCurlTurnEndFractionX = 0.5f
 internal const val ReaderPortraitBackPageContentAlpha = 0.05f
 
@@ -203,7 +195,8 @@ fun ReaderScreen(
     var pages by remember { mutableIntStateOf(0) }
     var pageDimensions by remember { mutableStateOf<Map<Int, FileDimensionDto>>(emptyMap()) }
     // -1 means a fresh opening: only then may route/server progress choose the page.
-    var page by rememberSaveable { mutableIntStateOf(-1) }
+    val pageState = rememberSaveable { mutableIntStateOf(-1) }
+    var page by pageState
     var openedPage by rememberSaveable { mutableIntStateOf(-1) }
     var hasMoved by rememberSaveable { mutableStateOf(false) }
     var lastSyncedPage by rememberSaveable { mutableIntStateOf(-1) }
@@ -254,7 +247,8 @@ fun ReaderScreen(
             ReaderPreferenceWriteScope.launch { ReaderSessionPreferenceCache.persist(ctx.cacheDir) }
         }
     }
-    var zoomPan by remember { mutableStateOf(ReaderZoomPanState()) }
+    val zoomPanState = remember { mutableStateOf(ReaderZoomPanState()) }
+    var zoomPan by zoomPanState
     var completingRead by remember { mutableStateOf(false) }
     var offlineChapter by remember { mutableStateOf<OfflineChapter?>(null) }
     var readerImageLoader by remember { mutableStateOf<ImageLoader?>(null) }
@@ -1033,9 +1027,6 @@ fun ReaderScreen(
             Text("Error: $error", color = Color.Red, modifier = Modifier.padding(12.dp))
         }
 
-        val transition = turnState.activeTransition
-        val transitionVisible =
-            transition != null && settings.reader.image.pageTransitionAnimation
         val visibleRetryPages = if (vertical) {
             verticalListState.layoutInfo.visibleItemsInfo.mapNotNull { item ->
                 (item.key as? String)?.takeIf { it.startsWith("page-") }?.removePrefix("page-")?.toIntOrNull()
@@ -1065,6 +1056,22 @@ fun ReaderScreen(
                     alpha = (1f - closeDragOffsetY / safeViewportHeight * 0.35f).coerceIn(0.65f, 1f)
                 }
         ) {
+            // Keep the input identity stable as vertical layout reports a new visible page.
+            val pageInputs = remember(
+                pages, pageDimensions, rtl, s, activeImageLoader, invertMode, invertWhiteThreshold, pageRetryState
+            ) {
+                ReaderPageInputs(
+                    pageCount = pages,
+                    pageDimensions = pageDimensions,
+                    rightToLeft = rtl,
+                    pageModel = ::pageModel,
+                    imageLoader = activeImageLoader,
+                    invertMode = invertMode,
+                    whiteThreshold = invertWhiteThreshold,
+                    invertDecisionCache = invertDecisionCache,
+                    retryState = pageRetryState
+                )
+            }
             if (vertical) {
                 val neighbors = readerChapterNeighbors(chapterSequence, currentChapterId)
                 val previousBoundary = neighbors.previous?.let { previous ->
@@ -1082,14 +1089,7 @@ fun ReaderScreen(
                     )
                 }
                 ReaderVerticalScroll(
-                    pageCount = pages,
-                    pageDimensions = pageDimensions,
-                    pageModel = ::pageModel,
-                    imageLoader = activeImageLoader,
-                    invertMode = invertMode,
-                    whiteThreshold = invertWhiteThreshold,
-                    invertDecisionCache = invertDecisionCache,
-                    retryState = pageRetryState,
+                    pageInputs = pageInputs,
                     pageBackground = readerPageBackground,
                     viewportHeight = viewportHeight,
                     fallbackPageAspectRatio = (viewportWidthPx / viewportHeightPx.coerceAtLeast(1f))
@@ -1137,333 +1137,29 @@ fun ReaderScreen(
                     onMenuToggle = { showReaderMenu = !showReaderMenu }
                 )
             } else {
-            CompositionLocalProvider(LocalReaderImageZoomMotion provides
-                ReaderImageZoomMotion(totalZoomScale, zoomPan.offsetX, zoomPan.offsetY, turnState.activeTransition)) {
-            // Keep PageCurl mounted whenever the curl mode is active (not just during a
-            // turn): the neighbour pages it composes at rest are exactly the images the
-            // next turn needs, so the gesture starts warm instead of kicking off image
-            // loads on its first frame. Slide transitions (shift, boundary fallbacks) draw
-            // on top of it rather than unmounting it — the remount recomposition is what
-            // made the images thrash.
-            if (usePortraitCurl) {
-                val curlMirror = if (rtl) -1f else 1f
-                PageCurl(
-                    count = pages,
-                    state = portraitCurlState,
-                    config = portraitCurlConfig,
-                    interactionsEnabled = false,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .graphicsLayer {
-                            scaleX = curlMirror
-                        }
-                ) { cursor ->
-                    Box(
-                        Modifier
-                            .fillMaxSize()
-                            .graphicsLayer {
-                                scaleX = curlMirror
-                            }
-                    ) {
-                        ReaderPageView(
-                            cursor = cursor,
-                            pageCount = pages,
-                            portrait = portrait,
-                            pageDimensions = pageDimensions,
-                            rightToLeft = rtl,
-                            pageModel = ::pageModel,
-                            imageLoader = activeImageLoader,
-                            invertMode = invertMode,
-                            whiteThreshold = invertWhiteThreshold,
-                            invertDecisionCache = invertDecisionCache,
-                            retryState = pageRetryState,
-                            pageBackground = curlBackPageColor,
-                            modifier = Modifier.fillMaxSize()
-                        )
-                    }
-                }
-            } else if (useSpreadCurl) {
-                val curlMirror = if (rtl) -1f else 1f
-                // During a turn the under/flap pages come from the in-flight target; at rest
-                // they pre-render the forward target spread (the likely next turn), which
-                // warms its images while the reader sits on the current spread.
-                val forwardRestTargetPage =
-                    readerTurnTargetPage(page, pages, ReaderTurnDirection.Next, nextPageTurnStep, false) ?: page
-                val underPage = turnState.activeCurlTargetPage ?: forwardRestTargetPage
-                PageCurl(
-                    count = ReaderSpreadCurlVisualPageCount,
-                    state = spreadCurlState,
-                    config = spreadCurlConfig,
-                    interactionsEnabled = false,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .graphicsLayer {
-                            scaleX = curlMirror
-                        },
-                    backContent = { _, forward ->
-                        val targetIsWide = pageDimensions.pageIsWide(underPage)
-                        val backPage = readerSpreadCurlBackPageIndex(
-                            targetPage = underPage,
-                            pageCount = pages,
-                            direction = if (forward) ReaderTurnDirection.Next else ReaderTurnDirection.Previous,
-                            targetIsWide = targetIsWide
-                        )
-                        if (targetIsWide) {
-                            // A wide page lands spanning the whole spread, so its back-face
-                            // content is laid out full width; the fold clip reveals the near
-                            // half of the artwork as the leaf turns.
-                            Box(
-                                Modifier
-                                    .fillMaxSize()
-                                    .graphicsLayer {
-                                        scaleX = curlMirror
-                                    }
-                            ) {
-                                ReaderPageView(
-                                    cursor = backPage,
-                                    pageCount = pages,
-                                    portrait = false,
-                                    pageDimensions = pageDimensions,
-                                    rightToLeft = rtl,
-                                    pageModel = ::pageModel,
-                                    imageLoader = activeImageLoader,
-                                    invertMode = invertMode,
-                                    whiteThreshold = invertWhiteThreshold,
-                                    invertDecisionCache = invertDecisionCache,
-                                    retryState = pageRetryState,
-                                    pageBackground = curlBackPageColor,
-                                    modifier = Modifier.fillMaxSize()
-                                )
-                            }
-                        } else {
-                        val backPageAlignment = if (forward == rtl) {
-                            Alignment.CenterStart
-                        } else {
-                            Alignment.CenterEnd
-                        }
-                        Box(Modifier.fillMaxSize()) {
-                            Box(
-                                Modifier
-                                    .fillMaxHeight()
-                                    .fillMaxWidth(0.5f)
-                                    .align(if (forward) Alignment.CenterStart else Alignment.CenterEnd)
-                            ) {
-                                Box(
-                                    Modifier
-                                        .fillMaxSize()
-                                        .graphicsLayer {
-                                            scaleX = curlMirror
-                                        }
-                                ) {
-                                    ReaderPageView(
-                                        cursor = backPage,
-                                        pageCount = pages,
-                                        portrait = true,
-                                        pageDimensions = pageDimensions,
-                                        rightToLeft = rtl,
-                                        pageModel = ::pageModel,
-                                        imageLoader = activeImageLoader,
-                                        invertMode = invertMode,
-                                        whiteThreshold = invertWhiteThreshold,
-                                        invertDecisionCache = invertDecisionCache,
-                                        retryState = pageRetryState,
-                                        pageBackground = curlBackPageColor,
-                                        singlePageAlignmentOverride = backPageAlignment,
-                                        modifier = Modifier.fillMaxSize()
-                                    )
-                                }
-                            }
-                        }
-                        }
-                    }
-                ) { cursor ->
-                    val renderPage = if (cursor != spreadCurlState.current) {
-                        underPage
-                    } else {
-                        page
-                    }
-                    Box(
-                        Modifier
-                            .fillMaxSize()
-                            .graphicsLayer {
-                                scaleX = curlMirror
-                            }
-                    ) {
-                        ReaderPageView(
-                            cursor = renderPage,
-                            pageCount = pages,
-                            portrait = portrait,
-                            pageDimensions = pageDimensions,
-                            rightToLeft = rtl,
-                            pageModel = ::pageModel,
-                            imageLoader = activeImageLoader,
-                            invertMode = invertMode,
-                            whiteThreshold = invertWhiteThreshold,
-                            invertDecisionCache = invertDecisionCache,
-                            retryState = pageRetryState,
-                            pageBackground = curlBackPageColor,
-                            modifier = Modifier.fillMaxSize()
-                        )
-                    }
-                }
-            } else if (!transitionVisible) {
-                ReaderPageView(
-                    cursor = page,
-                    pageCount = pages,
+                ReaderPagedSurface(
+                    inputs = pageInputs,
+                    pageState = pageState,
                     portrait = portrait,
-                    pageDimensions = pageDimensions,
-                    rightToLeft = rtl,
-                    pageModel = ::pageModel,
-                    imageLoader = activeImageLoader,
-                    invertMode = invertMode,
-                    whiteThreshold = invertWhiteThreshold,
-                    invertDecisionCache = invertDecisionCache,
-                    retryState = pageRetryState,
-                    pageBackground = readerPageBackground,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .graphicsLayer {
-                            translationX = zoomPan.offsetX
-                            translationY = zoomPan.offsetY
-                            scaleX = totalZoomScale
-                            scaleY = totalZoomScale
-                        }
+                    viewportWidthPx = viewportWidthPx,
+                    viewportHeightPx = viewportHeightPx,
+                    nextPageTurnStep = nextPageTurnStep,
+                    usePortraitCurl = usePortraitCurl,
+                    useSpreadCurl = useSpreadCurl,
+                    portraitCurlState = portraitCurlState,
+                    spreadCurlState = spreadCurlState,
+                    portraitCurlConfig = portraitCurlConfig,
+                    spreadCurlConfig = spreadCurlConfig,
+                    turnState = turnState,
+                    animateTransitions = settings.reader.image.pageTransitionAnimation,
+                    zoomPanState = zoomPanState,
+                    totalZoomScale = totalZoomScale,
+                    zoomPanEnabled = zoomPanEnabled,
+                    zoomTurnLandingOffsetX = ::zoomTurnLandingOffsetX,
+                    readerPageBackground = readerPageBackground,
+                    curlBackPageColor = curlBackPageColor
                 )
             }
-            // The slide transition draws on top of whichever base is composed (a mounted
-            // curl or nothing), fully covering it with its two opaque pages.
-            if (transitionVisible) {
-                requireNotNull(transition)
-                val progress = turnState.transitionProgress.coerceIn(0f, 1f)
-                val physicalSign = readerTurnPhysicalSign(rtl, transition.direction)
-                val slideDistancePx = viewportWidthPx * transition.distanceFraction
-                val targetOffsetX = if (zoomPanEnabled) {
-                    zoomTurnLandingOffsetX(transition.direction)
-                } else {
-                    zoomPan.offsetX
-                }
-                if (transition.distanceFraction < 1f && !zoomPanEnabled) {
-                    // Spread shift: the two whole-spread layers cannot slide seamlessly
-                    // because each hugs the pages to its own spine — at the layer seam the
-                    // outer margins meet and open a gap at the spine. Instead draw one
-                    // paper background and the three page images (enter / stay / exit)
-                    // glued edge-to-edge, all travelling by the staying page's rendered
-                    // width; the leaving page fades out.
-                    fun halfPageWidthPx(pageIndex: Int): Float {
-                        val dims = pageDimensions[pageIndex] ?: return viewportWidthPx / 2f
-                        val w = dims.width?.toFloat() ?: return viewportWidthPx / 2f
-                        val h = dims.height?.toFloat() ?: return viewportWidthPx / 2f
-                        if (w <= 0f || h <= 0f) return viewportWidthPx / 2f
-                        return minOf(viewportWidthPx / 2f, viewportHeightPx * (w / h))
-                    }
-
-                    val (enterPage, stayPage, exitPage) = readerShiftStripPages(
-                        outgoingPage = transition.outgoingPage,
-                        targetPage = transition.targetPage,
-                        direction = transition.direction
-                    )
-                    val geometry = readerShiftStripGeometry(
-                        physicalSign = physicalSign,
-                        halfViewportPx = viewportWidthPx / 2f,
-                        stayWidthPx = halfPageWidthPx(stayPage),
-                        enterWidthPx = halfPageWidthPx(enterPage),
-                        exitWidthPx = halfPageWidthPx(exitPage)
-                    )
-                    Box(
-                        Modifier
-                            .fillMaxSize()
-                            .background(readerPageBackground)
-                    ) {
-                        listOf(
-                            // The entering page starts glued to the staying page, which puts
-                            // a sliver of it inside the resting view's outer margin; fade it
-                            // in over the first quarter so it does not pop into existence.
-                            Triple(enterPage, geometry.enterStartLeftPx, (progress * 4f).coerceAtMost(1f)),
-                            Triple(stayPage, geometry.stayStartLeftPx, 1f),
-                            Triple(exitPage, geometry.exitStartLeftPx, 1f - progress)
-                        ).forEach { (stripPage, startLeftPx, pageAlpha) ->
-                            if (stripPage in 0 until pages) {
-                                val widthDp = with(density) { halfPageWidthPx(stripPage).toDp() }
-                                key(stripPage) {
-                                    Box(
-                                        Modifier
-                                            .fillMaxHeight()
-                                            .width(widthDp)
-                                            .graphicsLayer {
-                                                translationX = startLeftPx + geometry.travelPx * progress
-                                                alpha = pageAlpha
-                                            }
-                                    ) {
-                                        ReaderPageView(
-                                            cursor = stripPage,
-                                            pageCount = pages,
-                                            portrait = true,
-                                            pageDimensions = pageDimensions,
-                                            rightToLeft = rtl,
-                                            pageModel = ::pageModel,
-                                            imageLoader = activeImageLoader,
-                                            invertMode = invertMode,
-                                            whiteThreshold = invertWhiteThreshold,
-                                            invertDecisionCache = invertDecisionCache,
-                                            retryState = pageRetryState,
-                                            pageBackground = readerPageBackground,
-                                            modifier = Modifier.fillMaxSize()
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-                } else {
-                ReaderPageView(
-                    cursor = transition.targetPage,
-                    pageCount = pages,
-                    portrait = portrait,
-                    pageDimensions = pageDimensions,
-                    rightToLeft = rtl,
-                    pageModel = ::pageModel,
-                    imageLoader = activeImageLoader,
-                    invertMode = invertMode,
-                    whiteThreshold = invertWhiteThreshold,
-                    invertDecisionCache = invertDecisionCache,
-                    retryState = pageRetryState,
-                    pageBackground = readerPageBackground,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .graphicsLayer {
-                            translationX = -physicalSign * slideDistancePx * (1f - progress) + targetOffsetX
-                            translationY = zoomPan.offsetY
-                            scaleX = totalZoomScale
-                            scaleY = totalZoomScale
-                        }
-                )
-                ReaderPageView(
-                    cursor = transition.outgoingPage,
-                    pageCount = pages,
-                    portrait = portrait,
-                    pageDimensions = pageDimensions,
-                    rightToLeft = rtl,
-                    pageModel = ::pageModel,
-                    imageLoader = activeImageLoader,
-                    invertMode = invertMode,
-                    whiteThreshold = invertWhiteThreshold,
-                    invertDecisionCache = invertDecisionCache,
-                    retryState = pageRetryState,
-                    pageBackground = readerPageBackground,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .graphicsLayer {
-                            translationX = physicalSign * slideDistancePx * progress + zoomPan.offsetX
-                            translationY = zoomPan.offsetY
-                            scaleX = totalZoomScale
-                            scaleY = totalZoomScale
-                        }
-                )
-                }
-            }
-            }
-        }
-
         }
         if (!vertical && turnState.chapterBoundary == null) {
             key(page, rtl, nextPageTurnStep, previousPageTurnStep, showingFinalPage) {

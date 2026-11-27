@@ -21,11 +21,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
-import coil.ImageLoader
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import li.mof.kamigura.FileDimensionDto
-import li.mof.kamigura.InvertMode
 import li.mof.kamigura.reader.ReaderTurnDirection
 
 internal sealed interface ReaderVerticalPosition {
@@ -99,14 +97,7 @@ internal fun readerVerticalPageAspectRatio(
 
 @Composable
 internal fun ReaderVerticalScroll(
-    pageCount: Int,
-    pageDimensions: Map<Int, FileDimensionDto>,
-    pageModel: (Int) -> Any?,
-    imageLoader: ImageLoader,
-    invertMode: InvertMode,
-    whiteThreshold: Float,
-    invertDecisionCache: MutableMap<ReaderInvertCacheKey, Boolean>,
-    retryState: ReaderPageRetryState? = null,
+    pageInputs: ReaderPageInputs,
     pageBackground: Color,
     viewportHeight: Dp,
     fallbackPageAspectRatio: Float,
@@ -122,6 +113,7 @@ internal fun ReaderVerticalScroll(
     onBackToSeries: () -> Unit,
     onMenuToggle: () -> Unit
 ) {
+    val pageCount = pageInputs.pageCount
     val currentPageChanged by rememberUpdatedState(onCurrentPageChanged)
     val boundaryReached by rememberUpdatedState(onBoundaryReached)
     LaunchedEffect(listState, pageCount) {
@@ -162,7 +154,7 @@ internal fun ReaderVerticalScroll(
             key = { page -> "page-$page" }
         ) { page ->
             val aspectRatio = readerVerticalPageAspectRatio(
-                dimension = pageDimensions[page],
+                dimension = pageInputs.pageDimensions[page],
                 fallbackAspectRatio = fallbackPageAspectRatio
             )
             Box(
@@ -178,17 +170,9 @@ internal fun ReaderVerticalScroll(
                     }
             ) {
                 ReaderPageView(
+                    inputs = pageInputs,
                     cursor = page,
-                    pageCount = pageCount,
                     portrait = true,
-                    pageDimensions = pageDimensions,
-                    rightToLeft = false,
-                    pageModel = pageModel,
-                    imageLoader = imageLoader,
-                    invertMode = invertMode,
-                    whiteThreshold = whiteThreshold,
-                    invertDecisionCache = invertDecisionCache,
-                    retryState = retryState,
                     interactiveRetry = true,
                     retryButtonModifier = Modifier.offset {
                         // Read during placement: scrolling moves Retry, not the image request/layout.

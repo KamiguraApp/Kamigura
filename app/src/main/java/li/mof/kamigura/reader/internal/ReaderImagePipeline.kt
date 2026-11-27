@@ -92,26 +92,29 @@ private val NegativeColorFilter = ColorFilter.colorMatrix(
     )
 )
 
-/** Internal to reader, not for external use. */
+internal data class ReaderPageInputs(
+    val pageCount: Int,
+    val pageDimensions: Map<Int, FileDimensionDto>,
+    val rightToLeft: Boolean,
+    val pageModel: (Int) -> Any?,
+    val imageLoader: ImageLoader,
+    val invertMode: InvertMode,
+    val whiteThreshold: Float,
+    val invertDecisionCache: MutableMap<ReaderInvertCacheKey, Boolean>,
+    val retryState: ReaderPageRetryState? = null
+)
+
 @Composable
 internal fun ReaderPageView(
+    inputs: ReaderPageInputs,
     cursor: Int,
-    pageCount: Int,
     portrait: Boolean,
-    pageDimensions: Map<Int, FileDimensionDto>,
-    rightToLeft: Boolean,
-    pageModel: (Int) -> Any?,
-    imageLoader: ImageLoader,
-    invertMode: InvertMode,
-    whiteThreshold: Float,
-    invertDecisionCache: MutableMap<ReaderInvertCacheKey, Boolean>,
-    retryState: ReaderPageRetryState? = null,
     interactiveRetry: Boolean = false,
     pageBackground: Color = Color(0xFF111111),
     singlePageAlignmentOverride: Alignment? = null,
     modifier: Modifier = Modifier,
     retryButtonModifier: Modifier = Modifier
-) {
+) = with(inputs) {
     val layout = readerPageLayout(
         page = cursor,
         pageCount = pageCount,

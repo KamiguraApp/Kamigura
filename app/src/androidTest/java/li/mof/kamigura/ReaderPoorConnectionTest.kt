@@ -359,9 +359,12 @@ class ReaderPoorConnectionTest {
         compose.setContent { MaterialTheme {
             if (observeNetwork) ReaderPageRetryEffects(retries, setOf(1), true)
             BoxWithConstraints(Modifier.fillMaxSize()) {
-                ReaderPageView(1, 3, maxHeight > maxWidth, emptyMap(), false, { if (it == 1) server.url else white },
-                    loader, InvertMode.Smart, .5f, decisions, retryState = retries,
-                    interactiveRetry = true, modifier = Modifier.fillMaxSize())
+                ReaderPageView(
+                    ReaderPageInputs(3, emptyMap(), false, { if (it == 1) server.url else white },
+                        loader, InvertMode.Smart, .5f, decisions, retries),
+                    cursor = 1, portrait = maxHeight > maxWidth, interactiveRetry = true,
+                    modifier = Modifier.fillMaxSize()
+                )
             }
         } }
     }

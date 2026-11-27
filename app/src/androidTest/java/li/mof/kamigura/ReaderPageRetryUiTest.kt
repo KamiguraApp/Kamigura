@@ -24,6 +24,7 @@ import li.mof.kamigura.download.OfflinePage
 import li.mof.kamigura.reader.ReaderScreen
 import li.mof.kamigura.reader.ReaderSessionPreferenceCache
 import li.mof.kamigura.reader.internal.ReaderPageRetryState
+import li.mof.kamigura.reader.internal.ReaderPageInputs
 import li.mof.kamigura.reader.internal.ReaderPageView
 import org.junit.Assert.*
 import org.junit.Rule
@@ -48,10 +49,12 @@ class ReaderPageRetryUiTest {
                 compose.setContent {
                     MaterialTheme {
                         key(remount.intValue) {
-                            ReaderPageView(1, 6, true, emptyMap(), false,
-                                { "${server.baseUrl}/api/Reader/image?chapterId=1&page=$it" },
-                                loader, InvertMode.Off, 0.5f, mutableMapOf(),
-                                retryState = retries, interactiveRetry = true, modifier = Modifier.fillMaxSize())
+                            ReaderPageView(
+                                ReaderPageInputs(6, emptyMap(), false,
+                                    { "${server.baseUrl}/api/Reader/image?chapterId=1&page=$it" },
+                                    loader, InvertMode.Off, 0.5f, mutableMapOf(), retries),
+                                cursor = 1, portrait = true, interactiveRetry = true, modifier = Modifier.fillMaxSize()
+                            )
                         }
                     }
                 }
@@ -296,10 +299,12 @@ class ReaderPageRetryUiTest {
         try {
             compose.setContent {
                 MaterialTheme {
-                    ReaderPageView(0, 1, true, emptyMap(), false,
-                        { OfflinePage.ArchiveEntry(context.cacheDir.resolve("missing-retry-fixture.zip").path, "page.png", 0) },
-                        loader, InvertMode.Off, 0.5f, mutableMapOf(),
-                        retryState = ReaderPageRetryState(), interactiveRetry = true, modifier = Modifier.fillMaxSize())
+                    ReaderPageView(
+                        ReaderPageInputs(1, emptyMap(), false,
+                            { OfflinePage.ArchiveEntry(context.cacheDir.resolve("missing-retry-fixture.zip").path, "page.png", 0) },
+                            loader, InvertMode.Off, 0.5f, mutableMapOf(), ReaderPageRetryState()),
+                        cursor = 0, portrait = true, interactiveRetry = true, modifier = Modifier.fillMaxSize()
+                    )
                 }
             }
             compose.waitUntil(5_000) {
