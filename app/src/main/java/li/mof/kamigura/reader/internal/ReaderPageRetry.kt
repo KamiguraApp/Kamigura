@@ -122,8 +122,8 @@ internal fun readerPageRetryTargets(
     }
 }
 
-internal fun List<ReaderPageRetryTarget>.retryPageAt(position: Offset): Int? =
-    firstOrNull { it.bounds.contains(position) }?.page
+internal fun List<ReaderPageRetryTarget>.retryTargetAt(position: Offset): ReaderPageRetryTarget? =
+    firstOrNull { it.bounds.contains(position) }
 
 @Composable
 internal fun ReaderPageRetryEffects(

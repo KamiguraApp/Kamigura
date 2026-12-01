@@ -3,7 +3,7 @@ package li.mof.kamigura.reader
 import androidx.compose.ui.geometry.Offset
 import li.mof.kamigura.reader.internal.ReaderPageRetryState
 import li.mof.kamigura.reader.internal.readerPageRetryTargets
-import li.mof.kamigura.reader.internal.retryPageAt
+import li.mof.kamigura.reader.internal.retryTargetAt
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -113,7 +113,8 @@ class ReaderPageRetryTest {
         assertFalse(target.enabled)
         assertEquals(1, target.page)
         assertEquals(Offset(270f, 300f), target.bounds.center)
-        assertEquals(1, listOf(target).retryPageAt(target.bounds.center))
+        val overlapping = target.copy(page = 2, enabled = true)
+        assertSame(target, listOf(target, overlapping).retryTargetAt(target.bounds.center))
     }
 
     @Test
@@ -184,10 +185,10 @@ class ReaderPageRetryTest {
     fun spreadHitTargetsFollowPhysicalOrderAndExcludeHealthyPage() {
         val targets = readerPageRetryTargets(listOf(2, 1), { it == 1 }, 1080f, 600f, 112f, 48f)
         assertEquals(1, targets.size)
-        assertEquals(1, targets.retryPageAt(Offset(810f, 300f)))
-        assertNull(targets.retryPageAt(Offset(270f, 300f)))
-        assertNull(targets.retryPageAt(Offset(750f, 300f)))
-        assertNull(targets.retryPageAt(Offset(810f, 325f)))
+        assertSame(targets.single(), targets.retryTargetAt(Offset(810f, 300f)))
+        assertNull(targets.retryTargetAt(Offset(270f, 300f)))
+        assertNull(targets.retryTargetAt(Offset(750f, 300f)))
+        assertNull(targets.retryTargetAt(Offset(810f, 325f)))
     }
 
     @Test
@@ -195,7 +196,7 @@ class ReaderPageRetryTest {
         val targets = readerPageRetryTargets(listOf(0), { true }, 80f, 40f, 112f, 48f)
         assertEquals(80f, targets.single().bounds.width, 0f)
         assertEquals(40f, targets.single().bounds.height, 0f)
-        assertEquals(0, targets.retryPageAt(Offset(40f, 20f)))
+        assertSame(targets.single(), targets.retryTargetAt(Offset(40f, 20f)))
         assertTrue(readerPageRetryTargets(emptyList(), { true }, 80f, 40f, 112f, 48f).isEmpty())
     }
 }

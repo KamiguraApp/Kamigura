@@ -244,7 +244,7 @@ private fun Modifier.readerGestures(gestures: State<ReaderGestureConfig>): Modif
         }
 
         fun handleTap(position: Offset, uptimeMillis: Long) {
-            val retry = current.retryTargets.firstOrNull { it.bounds.contains(position) }
+            val retry = current.retryTargets.retryTargetAt(position)
             if (retry != null) {
                 if (retry.enabled) current.onRetryPage(retry.page)
                 flushPendingCenterTap()

@@ -157,13 +157,6 @@ class OfflineIssueRepository(context: Context) {
         }
     }
 
-    suspend fun cleanupUnavailableDownload(session: KavitaSession, chapterId: Int): Boolean {
-        val record = current(sessionKey(session), chapterId) ?: return false
-        if (record.errorMessage != LegacyUnavailableDownloadMessage) return false
-        remove(session, chapterId)
-        return true
-    }
-
     suspend fun enqueue(
         session: KavitaSession,
         libraryId: Int,
@@ -771,7 +764,6 @@ class OfflineIssueRepository(context: Context) {
         private const val CoverMaxWidth = 600
         private const val CoverMaxHeight = 900
         private const val CoverJpegQuality = 88
-        private const val LegacyUnavailableDownloadMessage = "Download is no longer available"
 
         fun sessionKey(session: KavitaSession): String {
             val identity = session.username.trim().lowercase().ifBlank {

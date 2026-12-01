@@ -69,6 +69,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import li.mof.kamigura.ChapterDto
 import li.mof.kamigura.CreateReadingListDto
+import li.mof.kamigura.GenreTagDto
 import li.mof.kamigura.KavitaApi
 import li.mof.kamigura.MarkSeriesReadDto
 import li.mof.kamigura.KavitaSession
@@ -77,6 +78,7 @@ import li.mof.kamigura.ReadingListDto
 import li.mof.kamigura.RefreshSeriesDto
 import li.mof.kamigura.SeriesDto
 import li.mof.kamigura.SeriesMetadataDto
+import li.mof.kamigura.TagDto
 import li.mof.kamigura.UpdateReadingListBySeriesDto
 import li.mof.kamigura.UpdateWantToReadDto
 import li.mof.kamigura.library.SearchSeriesTarget
@@ -105,16 +107,8 @@ internal fun SeriesDetailSummary(
     val creditChips = metadata.creditChips()
     val publisherChips = metadata?.publishers.orEmpty().personChips()
     val imprintChips = metadata?.imprints.orEmpty().personChips()
-    val genreChips = metadata?.genres.orEmpty().mapNotNull { genre ->
-        val id = genre.id ?: return@mapNotNull null
-        val title = genre.title?.trim().orEmpty()
-        if (title.isBlank()) null else id to title
-    }
-    val tagChips = metadata?.tags.orEmpty().mapNotNull { tag ->
-        val id = tag.id ?: return@mapNotNull null
-        val title = tag.title?.trim().orEmpty()
-        if (title.isBlank()) null else id to title
-    }
+    val genreChips = metadata?.genres.orEmpty().metadataChips(GenreTagDto::id, GenreTagDto::title)
+    val tagChips = metadata?.tags.orEmpty().metadataChips(TagDto::id, TagDto::title)
     val continueItem = continueChapter?.let { chapter ->
         chapterCards.firstOrNull { it.chapter.id == chapter.id }
     } ?: chapterCards.firstOrNull()
@@ -278,21 +272,20 @@ private fun SeriesMetadataDto?.creditChips(): List<Pair<Int, String>> {
         translators
     )
         .flatMap { it.orEmpty() }
-        .mapNotNull { person ->
-            val id = person.id ?: return@mapNotNull null
-            val name = person.name?.trim().orEmpty()
-            if (name.isBlank()) null else id to name
-        }
-        .distinctBy { it.first }
+        .personChips()
 }
 
 /** Distinct people from one metadata role list, as (personId, name) pairs. */
-private fun List<PersonDto>.personChips(): List<Pair<Int, String>> {
-    return mapNotNull { person ->
-        val id = person.id ?: return@mapNotNull null
-        val name = person.name?.trim().orEmpty()
-        if (name.isBlank()) null else id to name
-    }.distinctBy { it.first }
+private fun List<PersonDto>.personChips(): List<Pair<Int, String>> =
+    metadataChips(PersonDto::id, PersonDto::name).distinctBy { it.first }
+
+private inline fun <T> List<T>.metadataChips(
+    id: (T) -> Int?,
+    label: (T) -> String?
+): List<Pair<Int, String>> = mapNotNull { item ->
+    val chipId = id(item) ?: return@mapNotNull null
+    val title = label(item)?.trim().orEmpty()
+    if (title.isBlank()) null else chipId to title
 }
 
 @OptIn(ExperimentalLayoutApi::class)

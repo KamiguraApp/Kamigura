@@ -37,8 +37,6 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.SelectAll
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -48,7 +46,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
-import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -76,7 +73,6 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
-import li.mof.kamigura.ChapterDto
 import li.mof.kamigura.KamiguraLog
 import li.mof.kamigura.KavitaApi
 import li.mof.kamigura.KavitaSession
@@ -85,15 +81,12 @@ import li.mof.kamigura.SearchHistoryStore
 import li.mof.kamigura.SeriesFilterStatementDto
 import li.mof.kamigura.SeriesFilterV2Dto
 import li.mof.kamigura.SeriesDto
-import li.mof.kamigura.UpdateWantToReadDto
-import li.mof.kamigura.VolumeDto
 import li.mof.kamigura.download.OfflineIssueRecord
 import li.mof.kamigura.library.HomeShelfKind
 import li.mof.kamigura.library.HomeSearchScreen
 import li.mof.kamigura.library.ReadingListsPane
 import li.mof.kamigura.library.SearchSeriesTarget
 import li.mof.kamigura.normalizeKavitaBaseUrl
-import li.mof.kamigura.series.chapterCoverUrl
 import li.mof.kamigura.ui.DarkLoadingState
 import li.mof.kamigura.ui.DarkMessageState
 import li.mof.kamigura.ui.KamiguraPullToRefreshIndicator
@@ -282,14 +275,6 @@ private suspend fun KavitaApi.librarySeriesCount(libraryId: Int): Int? {
 
 private fun LibraryDto.iconText(): String {
     return name.trim().firstOrNull()?.uppercaseChar()?.toString() ?: "L"
-}
-
-@Composable
-private fun HomePlaceholder(destination: HomeDestination, modifier: Modifier = Modifier) {
-    DarkMessageState(
-        title = destination.label,
-        body = "This section is not implemented yet."
-    )
 }
 
 /** Internal to library, not for external use. */

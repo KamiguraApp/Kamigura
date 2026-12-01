@@ -241,9 +241,6 @@ fun ChapterPickScreen(
 
     LaunchedEffect(session.baseUrl, selectedChapterId, downloadRecord?.status) {
         val chapterId = selectedChapterId ?: return@LaunchedEffect
-        if (offlineRepository.cleanupUnavailableDownload(session, chapterId)) {
-            return@LaunchedEffect
-        }
         while (downloadRecord?.status in setOf(
                 OfflineDownloadStatus.Queued,
                 OfflineDownloadStatus.Downloading
