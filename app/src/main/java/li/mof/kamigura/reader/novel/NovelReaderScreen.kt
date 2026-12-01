@@ -174,6 +174,11 @@ internal fun NovelReaderScreen(
             ReaderChapterBoundary(if (delta > 0) ReaderTurnDirection.Next else ReaderTurnDirection.Previous, currentChapter, it)
         }
     }
+    fun pageSettled() = !loading && !turning
+    fun leavingChapter() = chapterSwitching || closing
+    fun currentSpineRendered() = renderedSpine == spine
+    fun sectionUnavailable() = loading || failure != null
+
     // Retrofit proxies need identity keys; their Object.equals implementation is not reflexive.
     val apiIdentity = System.identityHashCode(api)
     val view = remember { NovelPageView(context).apply { setColors(colors) } }
@@ -195,11 +200,11 @@ internal fun NovelReaderScreen(
     LaunchedEffect(colors) { view.setColors(colors) }
     LaunchedEffect(loading, novelSettings.margins) { view.setMargins(novelSettings.margins) }
     LaunchedEffect(loading, fontSize, preferences.lineSpacing) {
-        if (!loading && renderedSpine == spine) view.setTypography(fontSize, preferences.lineSpacing)
+        if (!loading && currentSpineRendered()) view.setTypography(fontSize, preferences.lineSpacing)
     }
     val fontConfig = novelFontsJson(novelSettings)
     LaunchedEffect(loading, fontConfig) {
-        if (!loading && renderedSpine == spine && renderedFonts != fontConfig) {
+        if (!loading && currentSpineRendered() && renderedFonts != fontConfig) {
             renderedFonts = fontConfig
             turning = true
             view.setFonts(novelSettings)
@@ -232,7 +237,7 @@ internal fun NovelReaderScreen(
             onMenuChanged(false)
             onBack()
         }
-        if (loading || failure != null || boundaryDirection != null || chapterSwitching) finishClose(reachedAnchor)
+        if (sectionUnavailable() || boundaryDirection != null || chapterSwitching) finishClose(reachedAnchor)
         else view.position { latest -> finishClose(latest?.anchor ?: reachedAnchor) }
     }
     fun loadSpine(target: Int, last: Boolean = false, anchor: String? = null,
@@ -250,7 +255,7 @@ internal fun NovelReaderScreen(
         moved = true
     }
     fun openLocation(page: Int, anchor: String?) {
-        if (loading || turning || chapterSwitching || closing || bookmarks?.state?.busy == true) return
+        if (!pageSettled() || leavingChapter() || bookmarks?.state?.busy == true) return
         if (page !in 0 until spineCount) return
         bookmarkPositionError = null
         moved = true
@@ -293,8 +298,8 @@ internal fun NovelReaderScreen(
     }
     fun turn(delta: Int) {
         if (illustration != null) return
-        if (menu || failure != null || chapterSwitching || closing) return
-        if (loading || turning) { queuedTurns = queuedTurns + delta; return }
+        if (menu || failure != null || leavingChapter()) return
+        if (!pageSettled()) { queuedTurns = queuedTurns + delta; return }
         boundaryDirection?.let {
             if (it == delta) continueChapter() else boundaryDirection = null
             return
@@ -303,19 +308,19 @@ internal fun NovelReaderScreen(
         turning = true
         moved = true
         view.turn(delta, onLanded = { current ->
-            if (renderedSpine == spine && !closing) jumpBack.turned(from, current.jumpLocation(spine))
+            if (currentSpineRendered() && !closing) jumpBack.turned(from, current.jumpLocation(spine))
         }, onBoundary = { sectionBoundary(it, from) })
     }
     LaunchedEffect(loading, turning, dragging, queuedTurns, menu, failure, chapterSwitching, closing, boundaryDirection, pendingBookmarkAnchor) {
         if (menu || failure != null || closing || boundaryDirection != null) queuedTurns = emptyList()
-        else if (!loading && !turning && !dragging && !chapterSwitching && pendingBookmarkAnchor == null && queuedTurns.isNotEmpty()) {
+        else if (pageSettled() && !dragging && !chapterSwitching && pendingBookmarkAnchor == null && queuedTurns.isNotEmpty()) {
             val next = queuedTurns.first()
             queuedTurns = queuedTurns.drop(1)
             turn(next)
         }
     }
     val latestPosition by rememberUpdatedState<(NovelPosition) -> Unit>({ current ->
-        if (renderedSpine == spine && !closing) {
+        if (currentSpineRendered() && !closing) {
             position = current
             savedAnchor = current.anchor
             savedLocation = current.location
@@ -369,7 +374,7 @@ internal fun NovelReaderScreen(
         catch (_: Throwable) { failure = "Could not load this EPUB section."; loading = false }
     }
     LaunchedEffect(loading, failure, renderedSpine) {
-        if (!loading && failure == null && renderedSpine == spine) sections.prefetchAround(spine, spineCount)
+        if (!sectionUnavailable() && currentSpineRendered()) sections.prefetchAround(spine, spineCount)
     }
     LaunchedEffect(menu) { onMenuChanged(menu); if (!menu) contentsList = false }
     LaunchedEffect(menu, bookmarks) { if (menu) bookmarks?.refresh() }
@@ -390,7 +395,7 @@ internal fun NovelReaderScreen(
     LaunchedEffect(menu, position, spine, loading, turning, writingStyle, fontSize,
         bookmarks?.state?.items, bookmarks?.state?.loaded, bookmarks?.state?.loading) {
         bookmarkContext = null
-        if (menu && !loading && !turning && bookmarks?.state?.loaded == true) {
+        if (menu && pageSettled() && bookmarks?.state?.loaded == true) {
             val items = bookmarks.state.items.filter { it.pageNumber == spine }
             bookmarkContext = suspendCancellableCoroutine { continuation ->
                 view.bookmarkContext(items) { if (continuation.isActive) continuation.resume(it) }
@@ -416,21 +421,21 @@ internal fun NovelReaderScreen(
     BackHandler { when { illustration != null -> illustration = null; contentsList && menu -> contentsList = false; menu -> menu = false; else -> close() } }
     ReaderKeyEffect(
         if (rightToLeft) ReaderReadingDirection.RightToLeft else ReaderReadingDirection.LeftToRight,
-        volumeKeys, isBlocked = { illustration != null || menu || dragging || chapterSwitching || closing || failure != null },
+        volumeKeys, isBlocked = { illustration != null || menu || dragging || leavingChapter() || failure != null },
         onTurn = { turn(if (it == ReaderTurnDirection.Next) 1 else -1) }
     )
 
     BoxWithConstraints(Modifier.fillMaxSize().background(Color(colors.background))) {
         fun openIllustration(point: androidx.compose.ui.geometry.Offset) {
-            if (illustrationLookup || menu || loading || turning || chapterSwitching || closing || boundary != null || failure != null) return
+            if (illustrationLookup || menu || !pageSettled() || leavingChapter() || boundary != null || failure != null) return
             val targetSpine = spine
             val targetScreen = position?.screen
             illustrationLookup = true
             // Geometry is queried at the gesture: an image can finish after the last position report.
             view.illustrationAt(point) { url ->
                 illustrationLookup = false
-                if (url != null && targetSpine == spine && targetScreen == position?.screen && !menu && !loading &&
-                    !turning && !closing && !chapterSwitching && failure == null && boundary == null && novelResourceAllowed(url, baseUrl, chapterId)) {
+                if (url != null && targetSpine == spine && targetScreen == position?.screen && !menu && pageSettled() &&
+                    !closing && !chapterSwitching && failure == null && boundary == null && novelResourceAllowed(url, baseUrl, chapterId)) {
                     queuedTurns = emptyList()
                     illustrationZoom = pendingIllustrationZoom
                     illustration = url
@@ -444,7 +449,7 @@ internal fun NovelReaderScreen(
                 rightToLeft = rightToLeft,
                 onNextSpread = { turn(1) }, onPreviousSpread = { turn(-1) },
                 onNextSingle = { turn(1) }, onPreviousSingle = { turn(-1) },
-                onCenterTap = { if (illustration == null && boundary == null && !chapterSwitching && !closing) menu = !menu },
+                onCenterTap = { if (illustration == null && boundary == null && !leavingChapter()) menu = !menu },
                 onDoubleTap = { point -> pendingIllustrationZoom = ReaderZoomPanState(); openIllustration(point) },
                 onTransform = { scale, pan, focal ->
                     if (illustration != null) {
@@ -460,9 +465,9 @@ internal fun NovelReaderScreen(
                 interceptTap = intercept@ { tap, fallback ->
                     // With the menu open, the centre closes it; side taps reach turn(), which ignores them.
                     if (menu) return@intercept fallback()
-                    if (illustration != null || chapterSwitching || closing || dragging) return@intercept
+                    if (illustration != null || leavingChapter() || dragging) return@intercept
                     val snapshot = position
-                    val link = if (!loading && !turning && failure == null && boundary == null && renderedSpine == spine &&
+                    val link = if (pageSettled() && failure == null && boundary == null && currentSpineRendered() &&
                         snapshot?.viewportWidthPx == view.width && snapshot.viewportHeightPx == view.height)
                         novelLinkAt(snapshot.links, tap.x, tap.y, view.width, view.height, spine, spineCount) else NovelLink.None
                     when (link) {
@@ -486,7 +491,7 @@ internal fun NovelReaderScreen(
                     }
                     dragDirection = null
                 }, onTurnDragCancel = { dragging = false; dragDirection = null },
-                closeSwipeEnabled = !menu && !loading && !turning && !chapterSwitching,
+                closeSwipeEnabled = !menu && pageSettled() && !chapterSwitching,
                 closeVisualDistancePx = constraints.maxHeight.toFloat(),
                 onCloseDrag = { dragging = true }, onCloseDragCancel = { dragging = false },
                 onCloseDragEnd = { committed -> dragging = false; if (committed) close() }
@@ -494,7 +499,7 @@ internal fun NovelReaderScreen(
         )
         Box(Modifier.fillMaxSize().semantics {
             contentDescription = when {
-                loading || failure != null -> "Loading EPUB"
+                sectionUnavailable() -> "Loading EPUB"
                 boundary != null -> "EPUB chapter boundary"
                 else -> "EPUB page"
             }
@@ -503,7 +508,7 @@ internal fun NovelReaderScreen(
         if (loading && previousFrame != null) {
             Text("...", color = Color(colors.text).copy(alpha = .45f),
                 modifier = Modifier.align(Alignment.BottomCenter).padding(16.dp).semantics { contentDescription = "Loading EPUB section" })
-        } else if (loading || failure != null) {
+        } else if (sectionUnavailable()) {
             Column(Modifier.align(Alignment.Center).background(Color(colors.background)).padding(24.dp),
                 horizontalAlignment = Alignment.CenterHorizontally) {
                 Text(failure ?: "Opening EPUB...", color = Color(colors.text))
@@ -517,7 +522,7 @@ internal fun NovelReaderScreen(
         }
         if (menu && contentsList && contents != null) {
             NovelContentsScreen(seriesName, contents.state, bookmarks?.state, contentsTab, currentContentsEntry,
-                enabled = !loading && !turning && !chapterSwitching && !closing,
+                enabled = pageSettled() && !leavingChapter(),
                 feedback = bookmarkPositionError,
                 onBack = { contentsList = false }, onDismiss = { contentsList = false; menu = false },
                 onRefresh = { bookmarkPositionError = null; scope.launch {
@@ -528,7 +533,7 @@ internal fun NovelReaderScreen(
                 onOpenBookmark = { openLocation(it.pageNumber, it.bookScrollId) },
                 onRemove = { scope.launch { bookmarks?.remove(it) } })
         } else if (menu) {
-            val currentLocation = position?.takeIf { !loading && !turning && failure == null }
+            val currentLocation = position?.takeIf { pageSettled() && failure == null }
                 ?.jumpLocation(reachedSpine)
             val returnTarget = currentLocation?.let(jumpBack::target)?.takeIf {
                 it.page in 0 until spineCount && (it.page != spine || it.anchor != null || it.textPosition != null)
@@ -536,7 +541,7 @@ internal fun NovelReaderScreen(
             val bookmarkState = bookmarks?.state?.let { state -> ReaderBookmarkState(
                 pages = if (bookmarkContext?.visible?.isNotEmpty() == true) setOf(spine) else emptySet(),
                 loaded = state.loaded && bookmarkContext != null,
-                loading = state.loading || checkingBookmark || loading || turning ||
+                loading = state.loading || checkingBookmark || !pageSettled() ||
                     (state.loaded && bookmarkContext == null && bookmarkPositionError == null),
                 savingPage = spine.takeIf { state.saving }, message = state.message,
                 error = bookmarkPositionError ?: state.error)
@@ -557,7 +562,7 @@ internal fun NovelReaderScreen(
                             turning = true
                             moved = true
                             view.restoreReadingPosition(returnTarget.anchor, precise, last) { landed ->
-                                if (renderedSpine == spine && !closing) {
+                                if (currentSpineRendered() && !closing) {
                                     jumpBack.returned(currentLocation, landed.jumpLocation(spine))
                                 }
                             }
@@ -572,7 +577,7 @@ internal fun NovelReaderScreen(
                 onOpenContents = { bookmarkPositionError = null; contentsList = true },
                 showContents = contents != null,
                 onBookmark = {
-                    if (bookmarks != null && !checkingBookmark && !bookmarks.state.busy && !loading && !turning) {
+                    if (bookmarks != null && !checkingBookmark && !bookmarks.state.busy && pageSettled()) {
                         checkingBookmark = true
                         val targetSpine = spine
                         scope.launch {
