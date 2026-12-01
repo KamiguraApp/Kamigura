@@ -211,12 +211,14 @@ internal fun NovelReaderScreen(
         preferenceKey, ProgressDto(libraryId, seriesId, volumeId, chapterId, reachedSpine, anchor), api
     )
     fun persistOverrides(style: Int? = null, font: Int? = null, background: PageBackground? = null) {
-        preferenceKey.let { key ->
-            val old = ReaderSessionPreferenceCache.getNovel(key, System.currentTimeMillis()) ?: NovelReaderOverrides()
-            ReaderSessionPreferenceCache.putNovel(key, old.copy(writingStyle = style ?: old.writingStyle,
-                fontSize = font ?: old.fontSize, background = background ?: old.background), System.currentTimeMillis())
-            NovelPreferenceWriteScope.launch { ReaderSessionPreferenceCache.persist(context.cacheDir) }
+        ReaderSessionPreferenceCache.updateNovel(preferenceKey, System.currentTimeMillis()) { old ->
+            old.copy(
+                writingStyle = style ?: old.writingStyle,
+                fontSize = font ?: old.fontSize,
+                background = background ?: old.background
+            )
         }
+        NovelPreferenceWriteScope.launch { ReaderSessionPreferenceCache.persist(context.cacheDir) }
     }
     fun close() {
         if (illustration != null) { illustration = null; return }

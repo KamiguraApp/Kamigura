@@ -114,48 +114,29 @@ internal object ReaderSessionPreferenceCache {
         }
     }
 
+    fun get(key: String, nowMillis: Long): ReaderSessionPreferences? = read(key, nowMillis, Entry::preferences)
+    fun put(key: String, preferences: ReaderSessionPreferences, nowMillis: Long) = update(key, nowMillis) { copy(preferences = preferences) }
+    fun getNovel(key: String, nowMillis: Long): NovelReaderOverrides? = read(key, nowMillis, Entry::novelOverrides)
+    fun putNovel(key: String, overrides: NovelReaderOverrides, nowMillis: Long) = update(key, nowMillis) { copy(novelOverrides = overrides) }
+    fun getJumpBack(key: String, nowMillis: Long): ReaderJumpBackRecord? = read(key, nowMillis, Entry::jumpBack)
+    fun putJumpBack(key: String, record: ReaderJumpBackRecord, nowMillis: Long) = update(key, nowMillis) { copy(jumpBack = record) }
+
+    fun updateNovel(key: String, nowMillis: Long, transform: (NovelReaderOverrides) -> NovelReaderOverrides) =
+        update(key, nowMillis) { copy(novelOverrides = transform(novelOverrides ?: NovelReaderOverrides())) }
+
     @Synchronized
-    fun get(key: String, nowMillis: Long): ReaderSessionPreferences? {
+    private fun <T> read(key: String, nowMillis: Long, select: (Entry) -> T?): T? {
         removeExpired(nowMillis)
         val entry = entries[key] ?: return null
         entries[key] = entry.copy(touchedAtMillis = nowMillis)
-        return entry.preferences
+        return select(entry)
     }
 
     @Synchronized
-    fun put(key: String, preferences: ReaderSessionPreferences, nowMillis: Long) {
+    private fun update(key: String, nowMillis: Long, transform: Entry.() -> Entry) {
         removeExpired(nowMillis)
-        entries[key] = Entry(preferences, nowMillis, entries[key]?.novelOverrides)
-        trimToMaximumSize()
-    }
-
-    @Synchronized
-    fun getNovel(key: String, nowMillis: Long): NovelReaderOverrides? {
-        removeExpired(nowMillis)
-        val entry = entries[key] ?: return null
-        entries[key] = entry.copy(touchedAtMillis = nowMillis)
-        return entry.novelOverrides
-    }
-
-    @Synchronized
-    fun putNovel(key: String, overrides: NovelReaderOverrides, nowMillis: Long) {
-        removeExpired(nowMillis)
-        entries[key] = Entry(entries[key]?.preferences, nowMillis, overrides)
-        trimToMaximumSize()
-    }
-
-    @Synchronized
-    fun getJumpBack(key: String, nowMillis: Long): ReaderJumpBackRecord? {
-        removeExpired(nowMillis)
-        val entry = entries[key] ?: return null
-        entries[key] = entry.copy(touchedAtMillis = nowMillis)
-        return entry.jumpBack
-    }
-
-    @Synchronized
-    fun putJumpBack(key: String, record: ReaderJumpBackRecord, nowMillis: Long) {
-        removeExpired(nowMillis)
-        entries[key] = Entry(null, nowMillis, jumpBack = record)
+        val entry = entries[key] ?: Entry(null, nowMillis)
+        entries[key] = entry.transform().copy(touchedAtMillis = nowMillis)
         trimToMaximumSize()
     }
 

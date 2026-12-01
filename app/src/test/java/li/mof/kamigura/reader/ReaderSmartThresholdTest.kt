@@ -3,6 +3,7 @@ package li.mof.kamigura.reader
 import java.io.File
 import kotlinx.coroutines.runBlocking
 import li.mof.kamigura.InvertMode
+import li.mof.kamigura.PageBackground
 import li.mof.kamigura.ReaderReadingDirection
 import li.mof.kamigura.reader.novel.NovelReaderOverrides
 import org.junit.Assert.*
@@ -60,6 +61,32 @@ class ReaderSmartThresholdTest {
         assertEquals(ReaderSessionPreferences(ReaderReadingDirection.Vertical, InvertMode.Always), ReaderSessionPreferenceCache.get("high", 102))
         for (value in listOf(.19f, .91f, Float.NaN, Float.POSITIVE_INFINITY)) assertEquals(.82f, resolveReaderInvertWhiteThreshold(.82f, value), 0f)
         for (value in listOf(.2f, .9f)) assertEquals(value, resolveReaderInvertWhiteThreshold(.82f, value), 0f)
+    }
+
+    @Test fun writesKeepTheOtherFieldsOnTheSameKey() = withCache { directory ->
+        val cache = ReaderSessionPreferenceCache
+        val key = "shared"
+        val image = ReaderSessionPreferences(ReaderReadingDirection.RightToLeft, InvertMode.Smart, .65f)
+        val novel = NovelReaderOverrides(writingStyle = 1, fontSize = 140, background = PageBackground.Paper)
+        val history = ReaderJumpBackRecord(ReaderJumpLocation(5), lookingUp = true)
+        cache.put(key, image, 100)
+        cache.putNovel(key, novel, 101)
+        cache.putJumpBack(key, history, 102)
+        assertEquals(image, cache.get(key, 103))
+        assertEquals(novel, cache.getNovel(key, 103))
+
+        val revisedImage = image.copy(readingDirection = ReaderReadingDirection.Vertical)
+        val revisedNovel = novel.copy(writingStyle = 0)
+        cache.put(key, revisedImage, 104)
+        cache.putNovel(key, revisedNovel, 105)
+        cache.updateNovel(key, 106) { it.copy(fontSize = 160) }
+        cache.persist(directory)
+        cache.clearMemoryForTest()
+        cache.load(directory, 107)
+
+        assertEquals(revisedImage, cache.get(key, 107))
+        assertEquals(revisedNovel.copy(fontSize = 160), cache.getNovel(key, 107))
+        assertEquals(history, cache.getJumpBack(key, 107))
     }
 
     private fun withCache(block: suspend (File) -> Unit) = runBlocking {
