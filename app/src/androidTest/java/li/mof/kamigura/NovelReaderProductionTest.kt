@@ -203,7 +203,7 @@ class NovelReaderProductionTest {
         }
         assertEquals("//body/p[1]", position!!.anchor)
         val before = position!!.location!!
-        compose.runOnIdle { view.setFontSize(150) }
+        compose.runOnIdle { view.setTypography(150, 100) }
         compose.waitUntil(5_000) { js(view, "getComputedStyle(document.querySelector('.book-content')).fontSize") == "\"24px\"" }
         assertVisible(view, before)
         val afterFont = position!!.location!!
@@ -268,7 +268,7 @@ class NovelReaderProductionTest {
         compose.waitUntil(20_000) { ready }
         assertEquals("\"52.8px\"", js(view, "getComputedStyle(document.querySelector('p')).lineHeight"))
         assertEquals("\"43.2px\"", js(view, "getComputedStyle(document.querySelectorAll('p')[1]).lineHeight"))
-        compose.runOnIdle { view.setFontSize(150) }
+        compose.runOnIdle { view.setTypography(150, 150) }
         assertEquals("\"79.2px\"", js(view, "getComputedStyle(document.querySelector('p')).lineHeight"))
         compose.runOnIdle { view.setVertical(true) }
         assertEquals("\"79.2px\"", js(view, "getComputedStyle(document.querySelector('p')).lineHeight"))

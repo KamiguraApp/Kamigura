@@ -44,7 +44,7 @@ class NovelIllustrationPageTest {
             assertSheet(1215.0 / 862)
             assertEquals(0.0, js("document.getElementById('spacer').getBoundingClientRect().width").toDouble(), .01)
             repeat(2) { js("window.novelReader.reflow()"); assertSheet(1215.0 / 862) }
-            compose.runOnIdle { view.setFontSize(150) }
+            compose.runOnIdle { view.setTypography(150, 100) }
             assertSheet(1215.0 / 862)
             for (margin in NovelMargins.entries) {
                 compose.runOnIdle { view.setMargins(margin) }

@@ -246,25 +246,19 @@ internal class NovelPageView(context: Context) : WebView(context) {
         }
     }
 
-    fun setVertical(vertical: Boolean) {
+    private fun evaluateAndReport(script: String, onLanded: (NovelPosition) -> Unit = {}) {
         val token = generation
-        evaluateJavascript("window.novelReader.setVertical($vertical)") {
-            if (!disposed && token == generation) report(it)
+        evaluateJavascript(script) { value ->
+            if (!disposed && token == generation) report(value, onLanded)
         }
     }
 
-    fun setFontSize(percent: Int) {
-        val token = generation
-        evaluateJavascript("window.novelReader.setFontSize(${percent.coerceIn(1, 1000)})") {
-            if (!disposed && token == generation) report(it)
-        }
+    fun setVertical(vertical: Boolean) {
+        evaluateAndReport("window.novelReader.setVertical($vertical)")
     }
 
     fun setTypography(fontSize: Int, lineSpacing: Int) {
-        val token = generation
-        evaluateJavascript("window.novelReader.setTypography(${fontSize.coerceIn(1, 1000)}, ${lineSpacing.coerceIn(1, 1000)})") {
-            if (!disposed && token == generation) report(it)
-        }
+        evaluateAndReport("window.novelReader.setTypography(${fontSize.coerceIn(1, 1000)}, ${lineSpacing.coerceIn(1, 1000)})")
     }
 
     fun setFonts(settings: li.mof.kamigura.NovelSettings) {
@@ -331,10 +325,10 @@ internal class NovelPageView(context: Context) : WebView(context) {
     }
 
     fun restoreReadingPosition(anchor: String?, location: String?, last: Boolean, onLanded: (NovelPosition) -> Unit) {
-        val token = generation
-        evaluateJavascript("window.novelReader.layout(${JSONObject.quote(anchor.orEmpty())}, $last, ${JSONObject.quote(location.orEmpty())})") { value ->
-            if (!disposed && token == generation) report(value, onLanded)
-        }
+        evaluateAndReport(
+            "window.novelReader.layout(${JSONObject.quote(anchor.orEmpty())}, $last, ${JSONObject.quote(location.orEmpty())})",
+            onLanded
+        )
     }
 
     fun contentsParts(parts: List<String>, callback: (Set<String>?) -> Unit) {

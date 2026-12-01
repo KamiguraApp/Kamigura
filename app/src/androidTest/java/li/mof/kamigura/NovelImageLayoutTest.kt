@@ -64,10 +64,10 @@ class NovelImageLayoutTest {
             val after = geometry(view)
             assertEquals(before.getDouble("width"),after.getDouble("width"),.2)
             assertEquals(before.getDouble("height"),after.getDouble("height"),.2)
-            compose.runOnIdle { view.setFontSize(150) }
+            compose.runOnIdle { view.setTypography(150, 100) }
             val enlarged = geometry(view); assertFit(enlarged)
             if (gaijiSrc != null) assertEquals(24.0,enlarged.getDouble("gaiji"),.2)
-            compose.runOnIdle { view.setFontSize(100) }
+            compose.runOnIdle { view.setTypography(100, 100) }
             if (gaijiSrc == null) {
                 awaitNovelPaint(view)
                 val pixels=compose.onNodeWithTag("Illustration viewport").captureToImage().toPixelMap()

@@ -57,7 +57,7 @@ class NovelAnchorTest {
         repeat(3) {
             for (vertical in listOf(true, false)) {
                 compose.runOnIdle { view.setVertical(vertical) }
-                compose.runOnIdle { view.setFontSize(if (vertical) 125 else 100) }
+                compose.runOnIdle { view.setTypography(if (vertical) 125 else 100, 100) }
                 compose.runOnIdle { wide.value = !wide.value }
                 awaitGeometry()
                 assertEquals(location, JSONObject(js("window.novelReader.state()")).getString("location"))

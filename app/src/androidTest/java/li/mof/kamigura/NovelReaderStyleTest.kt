@@ -59,7 +59,7 @@ class NovelReaderStyleTest {
             compose.runOnIdle{view.jumpToBookmark("id(\"p80\")"){assertNull(it);jumped.countDown()}}
             assertTrue(jumped.await(5,TimeUnit.SECONDS))
             assertEquals("true",js(view,"Array.from(document.getElementById('p80').getClientRects()).some(r=>r.right>0&&r.left<innerWidth&&r.bottom>0&&r.top<innerHeight)"))
-            compose.runOnIdle { view.setFontSize(150) };js(view,"window.novelReader.reflow()")
+            compose.runOnIdle { view.setTypography(150, 150) };js(view,"window.novelReader.reflow()")
             assertEquals("30px",JSONObject("{\"v\":"+js(view,"getComputedStyle(document.querySelector('.book-content').firstElementChild).lineHeight")+"}").getString("v"))
             assertTrue(anchor.isNotBlank())
             position=null

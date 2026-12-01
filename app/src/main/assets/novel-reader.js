@@ -518,7 +518,7 @@
             if (Math.abs(width - frame.width) > 2 || Math.abs(height - frame.height) > 2) needsLayout = true;
         }
         if (needsLayout) {
-            layout(anchor(), false, lastLocation ?? location());
+            relayout();
             imageRevision++;
         } else updateImageMarkers();
     }
@@ -675,6 +675,12 @@
         window.novelReader.ready = true;
         return state();
     }
+    function relayout(change) {
+        const xpath = anchor(), precise = lastLocation ?? location();
+        const finish = () => layout(xpath, false, precise);
+        const pending = change?.();
+        return pending ? pending.then(finish) : finish();
+    }
     window.novelReader = {
         ready: false, state, layout, setColors, bookmarkContext, contentsParts,
         illustrations: illustrationRegions, prepareIllustrations,
@@ -695,33 +701,27 @@
             if (!target || !root.contains(target)) return { error: 'Reading position is no longer available.' };
             return layout(xpath);
         },
-        setVertical(value) { const xpath = anchor(), precise = lastLocation ?? location(); window.novelWritingMode = value; return layout(xpath, false, precise); },
-        setFontSize(value) {
-            const xpath = anchor(), precise = lastLocation ?? location();
-            applyFontSize(value);
-            window.novelFontSize = value;
-            return layout(xpath, false, precise);
+        setVertical(value) {
+            return relayout(() => { window.novelWritingMode = value; });
         },
         setTypography(fontSize, lineSpacing) {
             if (window.novelFontSize === fontSize && window.novelLineSpacing === lineSpacing) return state();
-            const xpath = anchor(), precise = lastLocation ?? location();
-            window.novelFontSize = fontSize; window.novelLineSpacing = lineSpacing;
-            applyFontSize(fontSize);
-            return layout(xpath, false, precise);
+            return relayout(() => {
+                window.novelFontSize = fontSize; window.novelLineSpacing = lineSpacing;
+                applyFontSize(fontSize);
+            });
         },
         setPageLayout(margin, cutout) {
             if (width === innerWidth && height === innerHeight && window.novelMargin === margin &&
                 JSON.stringify(window.novelCutout) === JSON.stringify(cutout)) return state();
-            const xpath = anchor(), precise = lastLocation ?? location();
-            window.novelMargin = margin; window.novelCutout = cutout;
-            return layout(xpath, false, precise);
+            return relayout(() => { window.novelMargin = margin; window.novelCutout = cutout; });
         },
         async setFonts(options) {
-            const xpath = anchor(), precise = lastLocation ?? location();
-            applyFonts(options);
-            void root.offsetHeight;
-            await document.fonts.ready;
-            return layout(xpath, false, precise);
+            return relayout(() => {
+                applyFonts(options);
+                void root.offsetHeight;
+                return document.fonts.ready;
+            });
         },
         path, resolve
     };

@@ -37,7 +37,7 @@ class NovelBookmarkPositionTest {
             PersonalToCDto(3, 1, 0, "Other", "//body/p[1]"),
             PersonalToCDto(4, 1, 0, "Unknown", "//body/p[999]"))
         for (vertical in listOf(false, true)) for (landscape in listOf(false, true)) {
-            compose.runOnIdle { wide.value = landscape; view.setVertical(vertical); view.setFontSize(if (landscape) 125 else 100) }
+            compose.runOnIdle { wide.value = landscape; view.setVertical(vertical); view.setTypography(if (landscape) 125 else 100, 100) }
             Thread.sleep(300)
             jump(view, items[0].bookScrollId)
             val jumped = position
