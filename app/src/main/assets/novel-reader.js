@@ -85,14 +85,14 @@
     let screen = 0, count = 1, vertical = false, width = 1, height = 1;
     let resizeTimer;
     let pagePadding = { left: 0, top: 0, right: 0, bottom: 0 };
-    const textNodes = () => {
+    const textNodes = (() => {
         const nodes = [], walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
         while (walker.nextNode()) {
             const node = walker.currentNode;
             if (node.textContent.trim() && !node.parentElement.closest('style,script,rt,rp,.visually-hidden')) nodes.push(node);
         }
         return nodes;
-    };
+    })();
     const rects = node => {
         if (node.nodeType === Node.ELEMENT_NODE && node.matches('img,svg')) return Array.from(node.getClientRects());
         const range = document.createRange();
@@ -101,6 +101,77 @@
     };
     const visible = r => r.right > pagePadding.left && r.left < width - pagePadding.right &&
         r.bottom > pagePadding.top && r.top < height - pagePadding.bottom;
+    const MaxIndexedCoordinate = 2 ** 20;
+    let textIndex = null;
+    let textIndexWaiting = false;
+    function indexedCandidates() {
+        if (!textIndex || width !== innerWidth || height !== innerHeight ||
+            scrollX || scrollY || document.fonts.status !== 'loaded') return null;
+        const { left, top } = book.getBoundingClientRect();
+        if (Math.abs(left - (textIndex.left - (vertical ? 0 : screen * width))) > 0.5 ||
+            Math.abs(top - (textIndex.top - (vertical ? screen * height : 0))) > 0.5) return null;
+        return textIndex.pages.get(screen) || [];
+    }
+    function firstVisibleText(useIndex = false) {
+        const candidates = useIndex ? indexedCandidates() : null;
+        if (!candidates) return textNodes.findIndex(node => rects(node).some(visible));
+        return candidates.find(index => rects(textNodes[index]).some(visible)) ?? -1;
+    }
+    function canIndexText(stride) {
+        if (stride <= 0 || scrollX || scrollY) return false;
+        // show() writes the book's inline style; a selector can turn that into a layout change.
+        if (authoredRules().some(rule => /\[\s*(?:(?:[-\w]+|\*)?\|\s*)?style(?=[\s~|^$*=\]])/i.test(rule.selectorText ?? ''))) return false;
+        for (const element of [book, ...book.querySelectorAll('*')]) {
+            const style = getComputedStyle(element);
+            if (style.position === 'fixed' || style.position === 'sticky' ||
+                style.contentVisibility !== 'visible' || style.animationName !== 'none') return false;
+            // A book that starts translating can become a different containing block.
+            if (element !== book && style.position === 'absolute' && !book.contains(element.offsetParent)) return false;
+        }
+        // An ancestor's perspective can project text at a different rate than the book's own rect.
+        for (let ancestor = book.parentElement; ancestor; ancestor = ancestor.parentElement) {
+            const style = getComputedStyle(ancestor);
+            if (style.perspective !== 'none' || style.transform.startsWith('matrix3d(')) return false;
+        }
+        return true;
+    }
+    function textResourcesReady() {
+        return document.readyState === 'complete' && document.fonts.status === 'loaded' &&
+            !Array.from(waitingImages.values()).some(entry => !entry.done) &&
+            Array.from(document.images).every(image => image.complete);
+    }
+    function storeTextIndex(pages, offset = 0) {
+        const { left, top } = book.getBoundingClientRect();
+        textIndex = { left: left + (vertical ? 0 : offset), top: top + (vertical ? offset : 0),
+            pages };
+    }
+    function refreshSettledTextIndex() {
+        const stride = vertical ? height : width, offset = screen * stride;
+        if (!textIndexWaiting || width !== innerWidth || height !== innerHeight || !textResourcesReady()) return;
+        textIndexWaiting = false;
+        // The assets can settle without a relayout. Measure the visible layout, undoing only the current page translation.
+        if (!canIndexText(stride)) return;
+        if (count * stride > MaxIndexedCoordinate) return;
+        const pages = new Map();
+        for (let i = 0; i < textNodes.length; i++) for (const r of rects(textNodes[i])) {
+            if (!addTextCandidates(pages, r, i, stride, offset)) return;
+        }
+        storeTextIndex(pages, offset);
+    }
+    function addTextCandidates(candidates, rect, index, stride, offset = 0) {
+        const start = (vertical ? rect.top : rect.left) + offset, end = (vertical ? rect.bottom : rect.right) + offset;
+        if (!Number.isFinite(start) || !Number.isFinite(end) ||
+            Math.max(Math.abs(start), Math.abs(end)) > MaxIndexedCoordinate) return false;
+        // Include both sides of a boundary, with room for transform rounding. The live rect decides.
+        const first = Math.max(0, Math.floor((start - 1) / stride)), last = Math.floor((end + 1) / stride);
+        if (last - first > 4) return false;
+        for (let page = first; page <= last; page++) {
+            const entries = candidates.get(page);
+            if (!entries) candidates.set(page, [index]);
+            else if (entries[entries.length - 1] !== index) entries.push(index);
+        }
+        return true;
+    }
     function path(element) {
         if (!element || element === root) return '//body';
         if (element.id && !element.id.includes('"')) return 'id("' + element.id + '")';
@@ -133,12 +204,8 @@
         }
         return element || null;
     }
-    function anchor() {
-        for (const node of textNodes()) {
-            if (rects(node).some(visible)) {
-                return path(blockElement(node.parentElement));
-            }
-        }
+    function anchor(index = firstVisibleText()) {
+        if (index >= 0) return path(blockElement(textNodes[index].parentElement));
         for (const image of root.querySelectorAll('img,svg')) {
             const r = image.getBoundingClientRect();
             if (visible(r)) return path(blockElement(image.parentElement));
@@ -154,7 +221,7 @@
     }
     function bookmarkContext(paths) {
         const xpath = anchor(), element = resolve(xpath) || root;
-        const text = textNodes().filter(node => element.contains(node))
+        const text = textNodes.filter(node => element.contains(node))
             .map(node => node.textContent).join('').replace(/\s+/g, ' ').trim();
         const selected = [];
         paths.forEach((path, index) => {
@@ -164,7 +231,7 @@
         return { anchor: xpath, title: Array.from(text).slice(0, 20).join(''), visible: selected };
     }
     function contentsParts(parts) {
-        const reference = textNodes().find(node => rects(node).some(visible)) || resolve(anchor());
+        const index = firstVisibleText(), reference = textNodes[index] || resolve(anchor(index));
         return parts.filter(part => {
             const target = document.getElementById(part);
             return target && root.contains(target) && reference &&
@@ -189,11 +256,9 @@
         return regions;
     }
     let lastLocation = null;
-    function location() {
-        const nodes = textNodes();
-        const index = nodes.findIndex(node => rects(node).some(visible));
+    function location(index) {
         if (index < 0) return null;
-        const node = nodes[index];
+        const node = textNodes[index];
         let low = 0, high = node.length;
         while (low < high) {
             const middle = Math.floor((low + high) / 2), range = document.createRange();
@@ -206,7 +271,7 @@
     }
     function resolveLocation(value) {
         try {
-            const position = JSON.parse(value), node = textNodes()[position.text];
+            const position = JSON.parse(value), node = textNodes[position.text];
             if (!node) return null;
             const offset = Math.max(0, Math.min(node.length - 1, position.offset));
             const range = document.createRange();
@@ -217,7 +282,7 @@
     function startRect(target) {
         if (!target) return null;
         if (target instanceof Range) return target.getBoundingClientRect();
-        const node = target.nodeType === Node.TEXT_NODE ? target : textNodes().find(node => target.contains(node) && rects(node).length > 0);
+        const node = target.nodeType === Node.TEXT_NODE ? target : textNodes.find(node => target.contains(node) && rects(node).length > 0);
         if (!node) return target.getClientRects()[0] || null;
         const range = document.createRange();
         const offset = Math.max(0, node.textContent.search(/\S/u));
@@ -353,10 +418,11 @@
             .map(image => svgIllustrationSize(image)?.ready));
         return illustrationRegions();
     }
-    function state() {
+    function state(useIndex = false) {
+        const index = firstVisibleText(useIndex);
         // Reflow may reveal an earlier page start; don't walk backward on each reflow.
-        if (lastLocation == null) lastLocation = location();
-        return { screen, count, vertical, anchor: anchor(), location: lastLocation, links: linkRegions() };
+        if (lastLocation == null) lastLocation = location(index);
+        return { screen, count, vertical, anchor: anchor(index), location: lastLocation, links: linkRegions() };
     }
     let spacingOverrides = [];
     const imageStyles = new WeakMap();
@@ -520,7 +586,10 @@
         if (needsLayout) {
             relayout();
             imageRevision++;
-        } else updateImageMarkers();
+        } else {
+            updateImageMarkers();
+            refreshSettledTextIndex();
+        }
     }
     let illustrationOverrides = [];
     function restoreIllustrationLayout() {
@@ -529,7 +598,7 @@
         sheetImage = null;
     }
     function fitIllustrationPage(availableWidth, availableHeight) {
-        if (textNodes().some(node => !node.parentElement.closest('svg')) || root.querySelector('video,audio,canvas,iframe')) return;
+        if (textNodes.some(node => !node.parentElement.closest('svg')) || root.querySelector('video,audio,canvas,iframe')) return;
         const images = Array.from(root.querySelectorAll('img,svg')).filter(image => !image.parentElement.closest('svg'));
         const spacers = images.filter(image => image.matches('img:not(.gaiji)') &&
             rasterSize(image)?.every(value => value === 1));
@@ -601,7 +670,7 @@
         if (factor === 1) return;
         const elements = [root, ...root.querySelectorAll('*')].filter(element =>
             !element.matches('style,script,img,svg,ruby,rb,rt,rp') && !element.closest('svg,rt,rp'));
-        const prose = textNodes();
+        const prose = textNodes;
         // Measure all authored values first so inherited spacing is never multiplied twice.
         const heights = elements.map(element => {
             const style = getComputedStyle(element);
@@ -661,22 +730,31 @@
         const preciseTarget = resolveLocation(precise);
         const target = preciseTarget || resolve(xpath);
         // CSS multicol follows the inline axis: vertical column sets continue below.
-        let maximum = vertical ? height : width;
-        for (const node of textNodes()) for (const r of rects(node)) {
+        const stride = vertical ? height : width;
+        const projectable = canIndexText(stride);
+        textIndexWaiting = projectable && !textResourcesReady();
+        let candidates = projectable && !textIndexWaiting ? new Map() : null;
+        let maximum = stride;
+        for (let i = 0; i < textNodes.length; i++) for (const r of rects(textNodes[i])) {
             maximum = Math.max(maximum, vertical ? r.bottom : r.right);
+            if (candidates && !addTextCandidates(candidates, r, i, stride)) candidates = null;
         }
         for (const image of root.querySelectorAll('img,svg')) {
             const r = image.getBoundingClientRect();
             maximum = Math.max(maximum, vertical ? r.bottom : r.right);
         }
-        count = Math.max(1, Math.ceil(maximum / (vertical ? height : width) - 0.01));
+        count = Math.max(1, Math.ceil(maximum / stride - 0.01));
+        textIndex = null;
+        if (candidates && maximum <= MaxIndexedCoordinate) storeTextIndex(candidates);
         show(last ? count - 1 : locate(target));
         lastLocation = !last && preciseTarget != null ? precise : null;
         window.novelReader.ready = true;
         return state();
     }
     function relayout(change) {
-        const xpath = anchor(), precise = lastLocation ?? location();
+        const index = firstVisibleText(), xpath = anchor(index), precise = lastLocation ?? location(index);
+        textIndex = null;
+        textIndexWaiting = false;
         const finish = () => layout(xpath, false, precise);
         const pending = change?.();
         return pending ? pending.then(finish) : finish();
@@ -694,7 +772,7 @@
         turn(delta) {
             const target = screen + delta;
             if (target < 0 || target >= count) return { boundary: delta };
-            show(target); lastLocation = null; return state();
+            show(target); lastLocation = null; return state(true);
         },
         jump(xpath) {
             const target = xpath ? resolve(xpath) : root;
@@ -742,7 +820,16 @@
         Promise.all([document.fonts.ready, ...embedded]),
         new Promise(resolve => setTimeout(resolve, 10000))
     ]).then(() => requestAnimationFrame(() => layout(window.novelInitialAnchor, window.novelOpenLast, window.novelInitialLocation)));
+    document.fonts.addEventListener('loading', () => {
+        if (textIndex) textIndexWaiting = true;
+        textIndex = null;
+    });
+    document.fonts.addEventListener('loadingdone', refreshSettledTextIndex);
+    window.addEventListener('load', refreshSettledTextIndex);
+    window.addEventListener('scroll', () => { textIndex = null; textIndexWaiting = false; }, true);
     window.addEventListener('resize', () => {
+        textIndex = null;
+        textIndexWaiting = false;
         if (!window.novelReader.ready) return;
         const xpath = anchor(), precise = lastLocation;
         clearTimeout(resizeTimer);
