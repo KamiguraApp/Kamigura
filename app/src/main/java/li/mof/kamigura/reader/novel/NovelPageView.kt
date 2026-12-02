@@ -388,13 +388,19 @@ internal class NovelPageView(context: Context) : WebView(context) {
 private fun NovelPageInsets.json() = JSONObject().put("left", left).put("top", top)
     .put("right", right).put("bottom", bottom).toString()
 
+private fun JSONObject.normalizedRect(): Rect? {
+    val bounds = listOf("left", "top", "right", "bottom").map { getDouble(it).toFloat() }
+    val (left, top, right, bottom) = bounds
+    if (bounds.any { !it.isFinite() || it !in 0f..1f } || left >= right || top >= bottom) return null
+    return Rect(left, top, right, bottom)
+}
+
 private fun JSONObject.toNovelPosition(width: Int, height: Int): NovelPosition {
     val items = optJSONArray("links")
     val links = (0 until (items?.length() ?: 0)).mapNotNull { index -> runCatching {
         val link = items!!.getJSONObject(index)
-        val bounds = listOf("left", "top", "right", "bottom").map { link.getDouble(it).toFloat() }
-        if (bounds.any { !it.isFinite() || it !in 0f..1f } || bounds[0] >= bounds[2] || bounds[1] >= bounds[3]) null
-        else NovelLinkRegion(Rect(bounds[0], bounds[1], bounds[2], bounds[3]),
+        val bounds = link.normalizedRect() ?: return@runCatching null
+        NovelLinkRegion(bounds,
             link.optString("page").takeUnless { link.isNull("page") },
             link.optString("part").takeUnless { link.isNull("part") },
             link.optString("href").takeUnless { link.isNull("href") }, link.optBoolean("note"))
@@ -405,16 +411,13 @@ private fun JSONObject.toNovelPosition(width: Int, height: Int): NovelPosition {
 
 private fun JSONArray.toNovelIllustrations(): List<NovelIllustration> = (0 until length()).mapNotNull { index -> runCatching {
         val image = getJSONObject(index)
-        val bounds = listOf("left", "top", "right", "bottom").map { image.getDouble(it).toFloat() }
-        if (bounds.any { !it.isFinite() || it !in 0f..1f } || bounds[0] >= bounds[2] || bounds[1] >= bounds[3]) null
-        else {
-            val polygon = image.optJSONArray("points")
-            val points = if (polygon == null) emptyList() else (0 until polygon.length()).map { i ->
-                val pair = polygon.getJSONArray(i)
-                androidx.compose.ui.geometry.Offset(pair.getDouble(0).toFloat(), pair.getDouble(1).toFloat())
-            }.also { vertices ->
-                require(vertices.size in 3..64 && vertices.all { it.x.isFinite() && it.y.isFinite() && it.x in 0f..1f && it.y in 0f..1f })
-            }
-            NovelIllustration(Rect(bounds[0], bounds[1], bounds[2], bounds[3]), image.getString("url"), points)
+        val bounds = image.normalizedRect() ?: return@runCatching null
+        val polygon = image.optJSONArray("points")
+        val points = if (polygon == null) emptyList() else (0 until polygon.length()).map { i ->
+            val pair = polygon.getJSONArray(i)
+            androidx.compose.ui.geometry.Offset(pair.getDouble(0).toFloat(), pair.getDouble(1).toFloat())
+        }.also { vertices ->
+            require(vertices.size in 3..64 && vertices.all { it.x.isFinite() && it.y.isFinite() && it.x in 0f..1f && it.y in 0f..1f })
         }
+        NovelIllustration(bounds, image.getString("url"), points)
     }.getOrNull() }

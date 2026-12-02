@@ -10,6 +10,12 @@ import retrofit2.HttpException
 
 internal data class NovelContentsEntry(val title: String, val part: String, val page: Int, val depth: Int)
 
+internal fun Exception.novelRequestFailureReason(explainDamagedContents: Boolean): String = when {
+    this !is HttpException -> "Check your connection."
+    explainDamagedContents && code() >= 500 -> "Server error (HTTP ${code()}); the EPUB table of contents may be damaged."
+    else -> "Server returned HTTP ${code()}."
+}
+
 internal fun novelContentsAnchor(part: String): String? = when {
     part.isBlank() -> null
     '"' !in part -> "id(\"$part\")"
@@ -54,12 +60,7 @@ internal class NovelContents(private val api: KavitaApi, private val chapterId: 
             state = state.copy(loading = false)
             throw cancelled
         } catch (error: Exception) {
-            val reason = when (error) {
-                is HttpException -> if (error.code() >= 500)
-                    "Server error (HTTP ${error.code()}); the EPUB table of contents may be damaged."
-                else "Server returned HTTP ${error.code()}."
-                else -> "Check your connection."
-            }
+            val reason = error.novelRequestFailureReason(explainDamagedContents = true)
             state = state.copy(loading = false, loaded = false, error = "Could not load contents. $reason")
         }
     }

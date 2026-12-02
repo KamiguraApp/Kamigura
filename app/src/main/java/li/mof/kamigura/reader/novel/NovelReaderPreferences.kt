@@ -32,21 +32,23 @@ internal fun resolveNovelReaderPreferences(
     profile: UserReadingProfileDto?, overrides: NovelReaderOverrides?,
     defaultBackground: PageBackground = PageBackground.Paper, usePureColors: Boolean = false,
     novelSettings: NovelSettings = NovelSettings()
-): NovelReaderPreferences = NovelReaderPreferences(
-    writingStyle = overrides?.writingStyle?.takeIf { it in 0..1 }
-        ?: profile?.takeIf { it.kind != 0 }?.bookReaderWritingStyle?.takeIf { it in 0..1 }
-        ?: if (novelSettings.writingStyle == NovelWritingStyle.Vertical) 1 else 0,
-    automaticWritingStyle = overrides?.writingStyle?.takeIf { it in 0..1 } == null &&
-        profile?.takeIf { it.kind != 0 }?.bookReaderWritingStyle?.takeIf { it in 0..1 } == null,
-    fontSize = overrides?.fontSize?.takeIf { it in 1..1000 }
-        ?: novelSettings.fontSize.coerceIn(NovelFontSizeRange),
-    lineSpacing = novelSettings.lineSpacing.coerceIn(NovelLineSpacingRange),
-    margin = novelSettings.margins.dp,
-    readingDirection = profile?.takeIf { it.kind != 0 }?.bookReaderReadingDirection?.takeIf { it in 0..1 } ?: 0,
-    background = overrides?.background ?: defaultBackground,
-    usePureColors = usePureColors,
-    fonts = novelSettings
-)
+): NovelReaderPreferences {
+    val activeProfile = profile?.takeIf { it.kind != 0 }
+    val requestedStyle = overrides?.writingStyle?.takeIf { it in 0..1 }
+        ?: activeProfile?.bookReaderWritingStyle?.takeIf { it in 0..1 }
+    return NovelReaderPreferences(
+        writingStyle = requestedStyle ?: if (novelSettings.writingStyle == NovelWritingStyle.Vertical) 1 else 0,
+        automaticWritingStyle = requestedStyle == null,
+        fontSize = overrides?.fontSize?.takeIf { it in 1..1000 }
+            ?: novelSettings.fontSize.coerceIn(NovelFontSizeRange),
+        lineSpacing = novelSettings.lineSpacing.coerceIn(NovelLineSpacingRange),
+        margin = novelSettings.margins.dp,
+        readingDirection = activeProfile?.bookReaderReadingDirection?.takeIf { it in 0..1 } ?: 0,
+        background = overrides?.background ?: defaultBackground,
+        usePureColors = usePureColors,
+        fonts = novelSettings
+    )
+}
 
 internal data class NovelReaderColors(val background: Int, val text: Int) {
     val backgroundCss: String get() = cssColor(background)

@@ -117,12 +117,7 @@ internal class NovelBookmarks(
     }
 
     private fun failure(action: String, error: Exception): String {
-        val reason = when (error) {
-            is HttpException -> if (action == "save" && error.code() >= 500)
-                "Server error (HTTP ${error.code()}); the EPUB table of contents may be damaged."
-            else "Server returned HTTP ${error.code()}."
-            else -> "Check your connection."
-        }
+        val reason = error.novelRequestFailureReason(explainDamagedContents = action == "save")
         return "Could not $action bookmarks. $reason Refresh to check status."
     }
 }

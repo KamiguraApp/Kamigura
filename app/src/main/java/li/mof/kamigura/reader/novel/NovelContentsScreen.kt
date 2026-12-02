@@ -90,14 +90,11 @@ internal fun NovelContentsScreen(
         }
         if (contentsTab) {
             if (contents.entries.isEmpty()) {
-                Row(Modifier.weight(1f).fillMaxWidth().padding(24.dp),
-                    horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
-                    Text(when {
-                        contents.loading -> "Loading contents..."
-                        !contents.loaded -> "Contents unavailable."
-                        else -> "No contents in this book."
-                    }, color = Color.White)
-                }
+                NovelListEmptyState(when {
+                    contents.loading -> "Loading contents..."
+                    !contents.loaded -> "Contents unavailable."
+                    else -> "No contents in this book."
+                }, Modifier.weight(1f))
             } else {
                 LazyColumn(Modifier.weight(1f).fillMaxWidth()) {
                     itemsIndexed(contents.entries) { index, item ->
@@ -124,14 +121,11 @@ internal fun NovelContentsScreen(
                 }
             }
         } else if (state.items.isEmpty()) {
-            Row(Modifier.weight(1f).fillMaxWidth().padding(24.dp),
-                horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
-                Text(when {
-                    state.loading -> "Loading bookmarks..."
-                    !state.loaded -> "Bookmarks unavailable."
-                    else -> "No bookmarks in this book."
-                }, color = Color.White)
-            }
+            NovelListEmptyState(when {
+                state.loading -> "Loading bookmarks..."
+                !state.loaded -> "Bookmarks unavailable."
+                else -> "No bookmarks in this book."
+            }, Modifier.weight(1f))
         } else {
             LazyColumn(Modifier.weight(1f).fillMaxWidth()) {
                 items(state.items, key = { it.id }) { item ->
@@ -149,6 +143,14 @@ internal fun NovelContentsScreen(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun NovelListEmptyState(text: String, modifier: Modifier) {
+    Row(modifier.fillMaxWidth().padding(24.dp),
+        horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
+        Text(text, color = Color.White)
     }
 }
 
