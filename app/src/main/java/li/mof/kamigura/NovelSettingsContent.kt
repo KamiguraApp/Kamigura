@@ -12,13 +12,10 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.FileOpen
 import androidx.compose.material.icons.filled.Restore
-import androidx.compose.material3.ButtonGroupDefaults
-import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.ToggleButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -30,9 +27,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
@@ -40,6 +35,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import li.mof.kamigura.ui.ConnectedChoices
 import li.mof.kamigura.ui.ValueBubbleSlider
 import kotlin.math.roundToInt
 import li.mof.kamigura.reader.novel.NovelFontStore
@@ -73,11 +69,17 @@ internal fun NovelSettingsContent(settings: NovelSettings, store: AppSettingsSto
         "Kavita currently drops the writing direction a book sets for itself, so choose Vertical " +
         "if most of your novels are written vertically.",
         style = MaterialTheme.typography.bodySmall, color = Color.Gray)
-    NovelSettingChoices(NovelWritingStyle.entries, settings.writingStyle) { scope.launch { store.setNovelWritingStyle(it) } }
+    ConnectedChoices(NovelWritingStyle.entries, settings.writingStyle, NovelWritingStyle::name) {
+        scope.launch { store.setNovelWritingStyle(it) }
+    }
     Text("Background", style = MaterialTheme.typography.titleMedium)
-    NovelSettingChoices(PageBackground.entries, settings.background) { scope.launch { store.setNovelBackground(it) } }
+    ConnectedChoices(PageBackground.entries, settings.background, PageBackground::name) {
+        scope.launch { store.setNovelBackground(it) }
+    }
     Text("Margins", style = MaterialTheme.typography.titleMedium)
-    NovelSettingChoices(NovelMargins.entries, settings.margins) { scope.launch { store.setNovelMargins(it) } }
+    ConnectedChoices(NovelMargins.entries, settings.margins, NovelMargins::name) {
+        scope.launch { store.setNovelMargins(it) }
+    }
     NovelPercentageSetting("Font size", settings.fontSize, NovelFontSizeRange) { scope.launch { store.setNovelFontSize(it) } }
     NovelPercentageSetting("Line spacing", settings.lineSpacing, NovelLineSpacingRange, NovelLineSpacingSteps) {
         scope.launch { store.setNovelLineSpacing(it) }
@@ -112,7 +114,9 @@ internal fun NovelSettingsContent(settings: NovelSettings, store: AppSettingsSto
     Text("Font for books without one", style = MaterialTheme.typography.titleMedium)
     Text("Used for text the book gives no font for.",
         style = MaterialTheme.typography.bodySmall, color = Color.Gray)
-    NovelSettingChoices(NovelFontSlot.entries, settings.defaultFont) { scope.launch { store.setNovelDefaultFont(it) } }
+    ConnectedChoices(NovelFontSlot.entries, settings.defaultFont, NovelFontSlot::name) {
+        scope.launch { store.setNovelDefaultFont(it) }
+    }
 }
 
 @Composable
@@ -127,21 +131,5 @@ private fun NovelPercentageSetting(label: String, value: Int, range: IntRange, s
             onValueChangeFinished = { onSelect(selected) }, valueRange = range.first.toFloat()..range.last.toFloat(),
             steps = steps, valueLabel = { "${it.roundToInt()}%" },
             modifier = Modifier.fillMaxWidth().semantics { contentDescription = label })
-    }
-}
-
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
-@Composable
-private fun <T : Enum<T>> NovelSettingChoices(values: List<T>, selected: T, onSelect: (T) -> Unit) {
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween)) {
-        values.forEachIndexed { index, value ->
-            ToggleButton(checked = selected == value, onCheckedChange = { onSelect(value) },
-                modifier = Modifier.weight(1f).semantics { role = Role.RadioButton },
-                shapes = when (index) {
-                    0 -> ButtonGroupDefaults.connectedLeadingButtonShapes()
-                    values.lastIndex -> ButtonGroupDefaults.connectedTrailingButtonShapes()
-                    else -> ButtonGroupDefaults.connectedMiddleButtonShapes()
-                }) { Text(value.name) }
-        }
     }
 }

@@ -24,7 +24,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.ToggleButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -37,8 +36,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.SubcomposeLayout
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
@@ -134,55 +131,9 @@ internal fun ReaderMenuOverlay(
             buttons = listOf(directionLabels, invertLabels, spreadLabels),
             sliderLabels = listOf(SmartThresholdLabel)
         ) {
-            Buttons(directionLabels) { padding ->
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(directionLabels.gap)
-                ) {
-                    directions.forEachIndexed { index, direction ->
-                        ToggleButton(
-                            checked = readingDirection == direction,
-                            onCheckedChange = { onSetReadingDirection(direction) },
-                            modifier = Modifier
-                                .weight(1f)
-                                .semantics { role = Role.RadioButton },
-                            contentPadding = ButtonDefaults.contentPaddingFor(ButtonDefaults.MinHeight)
-                                .limitHorizontal(padding),
-                            shapes = when (index) {
-                                0 -> ButtonGroupDefaults.connectedLeadingButtonShapes()
-                                directions.lastIndex -> ButtonGroupDefaults.connectedTrailingButtonShapes()
-                                else -> ButtonGroupDefaults.connectedMiddleButtonShapes()
-                            }
-                        ) {
-                            ReaderMenuOption(directionLabels.options[index])
-                        }
-                    }
-                }
-            }
-
-            Buttons(invertLabels) { padding ->
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(invertLabels.gap)
-                ) {
-                    modes.forEachIndexed { index, mode ->
-                        ToggleButton(
-                            checked = invertMode == mode,
-                            onCheckedChange = { onSetInvertMode(mode) },
-                            modifier = Modifier
-                                .weight(1f)
-                                .semantics { role = Role.RadioButton },
-                            contentPadding = ButtonDefaults.contentPaddingFor(ButtonDefaults.MinHeight)
-                                .limitHorizontal(padding),
-                            shapes = when (index) {
-                                0 -> ButtonGroupDefaults.connectedLeadingButtonShapes()
-                                modes.lastIndex -> ButtonGroupDefaults.connectedTrailingButtonShapes()
-                                else -> ButtonGroupDefaults.connectedMiddleButtonShapes()
-                            }
-                        ) { ReaderMenuOption(mode.name) }
-                    }
-                }
-            }
+            Choices(directionLabels, directions, readingDirection, { directionLabels.options[it.ordinal] },
+                onSelect = onSetReadingDirection)
+            Choices(invertLabels, modes, invertMode, InvertMode::name, onSelect = onSetInvertMode)
 
             if (invertMode == InvertMode.Smart) {
                 Slider(SmartThresholdLabel) {

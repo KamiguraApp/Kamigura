@@ -1,10 +1,8 @@
 package li.mof.kamigura.reader.novel
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -12,9 +10,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ButtonGroupDefaults
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
-import androidx.compose.material3.ToggleButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -24,9 +20,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import li.mof.kamigura.reader.internal.ReaderMenuHeader
@@ -34,9 +28,7 @@ import li.mof.kamigura.reader.internal.ReaderBookmarkButton
 import li.mof.kamigura.reader.internal.ReaderBookmarkState
 import li.mof.kamigura.reader.internal.ReaderMenuButtonLabels
 import li.mof.kamigura.reader.internal.ReaderMenuMinimumTarget
-import li.mof.kamigura.reader.internal.ReaderMenuOption
 import li.mof.kamigura.reader.internal.ReaderMenuPanel
-import li.mof.kamigura.reader.internal.limitHorizontal
 import li.mof.kamigura.reader.internal.readerMenuPosition
 import li.mof.kamigura.reader.internal.readerMenuSubtitle
 import li.mof.kamigura.ui.ValueBubbleSlider
@@ -101,32 +93,9 @@ internal fun NovelReaderMenu(
                 buttons = listOf(writingLabels, backgroundLabels),
                 sliderLabels = listOf("Font size")
             ) {
-                Buttons(writingLabels) { padding ->
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(writingLabels.gap)) {
-                        writingLabels.options.forEachIndexed { index, label ->
-                            ToggleButton(checked = preferences.writingStyle == index, enabled = enabled,
-                                onCheckedChange = { onWritingStyle(index) },
-                                modifier = Modifier.weight(1f).semantics { role = Role.RadioButton },
-                                contentPadding = ButtonDefaults.contentPaddingFor(ButtonDefaults.MinHeight)
-                                    .limitHorizontal(padding),
-                                shapes = if (index == 0) ButtonGroupDefaults.connectedLeadingButtonShapes()
-                                    else ButtonGroupDefaults.connectedTrailingButtonShapes()) { ReaderMenuOption(label) }
-                        }
-                    }
-                }
-                Buttons(backgroundLabels) { padding ->
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(backgroundLabels.gap)) {
-                        backgrounds.forEachIndexed { index, background ->
-                            ToggleButton(checked = preferences.background == background, enabled = enabled,
-                                onCheckedChange = { onBackground(background) },
-                                modifier = Modifier.weight(1f).semantics { role = Role.RadioButton },
-                                contentPadding = ButtonDefaults.contentPaddingFor(ButtonDefaults.MinHeight)
-                                    .limitHorizontal(padding),
-                                shapes = if (index == 0) ButtonGroupDefaults.connectedLeadingButtonShapes()
-                                    else ButtonGroupDefaults.connectedTrailingButtonShapes()) { ReaderMenuOption(background.name) }
-                        }
-                    }
-                }
+                Choices(writingLabels, writingLabels.options.indices.toList(), preferences.writingStyle,
+                    writingLabels.options::get, enabled, onWritingStyle)
+                Choices(backgroundLabels, backgrounds, preferences.background, PageBackground::name, enabled, onBackground)
                 Slider("Font size") {
                     ValueBubbleSlider(value = selectedFont.toFloat(),
                         onValueChange = { selectedFont = it.roundToInt() },

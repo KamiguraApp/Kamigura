@@ -8,6 +8,8 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.width
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -23,6 +25,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import li.mof.kamigura.ui.ConnectedChoices
 
 private val ColumnGap = 12.dp
 internal val ReaderMenuMinimumTarget = 48.dp
@@ -82,6 +85,28 @@ internal class ReaderMenuColumns(
     @Composable
     fun Buttons(labels: ReaderMenuButtonLabels, content: @Composable (Dp) -> Unit) {
         Labelled(labels.label) { content(buttonPaddingLimits.getValue(labels)) }
+    }
+
+    @OptIn(ExperimentalMaterial3ExpressiveApi::class)
+    @Composable
+    fun <T> Choices(
+        labels: ReaderMenuButtonLabels,
+        values: List<T>,
+        selected: T,
+        label: (T) -> String,
+        enabled: Boolean = true,
+        onSelect: (T) -> Unit
+    ) {
+        Buttons(labels) { limit ->
+            ConnectedChoices(
+                values, selected, label,
+                enabled = enabled,
+                gap = labels.gap,
+                contentPadding = ButtonDefaults.contentPaddingFor(ButtonDefaults.MinHeight).limitHorizontal(limit),
+                option = { ReaderMenuOption(it) },
+                onSelect = onSelect
+            )
+        }
     }
 
     @Composable

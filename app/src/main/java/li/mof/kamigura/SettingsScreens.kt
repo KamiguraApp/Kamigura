@@ -25,7 +25,6 @@ import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.ButtonGroupDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
@@ -40,7 +39,6 @@ import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.ToggleButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -55,11 +53,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.role
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import li.mof.kamigura.ui.ConnectedChoices
 import li.mof.kamigura.ui.ValueBubbleSlider
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
@@ -209,6 +205,30 @@ fun ServerSettingsScreen(
         sessionStore.selectProfile(defaultProfile?.id)
     }
 
+    suspend fun restoreDefaultAndNotify() {
+        restoreDefaultProfile()
+        onActiveServerChanged()
+    }
+
+    suspend fun saveDraft() {
+        val previous = profiles.firstOrNull { it.id == selectedProfileId }?.session ?: KavitaSession()
+        val saved = sessionStore.saveProfile(
+            selectedProfileId,
+            previous.copy(baseUrl = baseUrl, username = username, apiKey = apiKey),
+            rememberAuth = true,
+            openByDefault = openByDefault
+        )
+        refreshSessionState(saved.id, clearPassword = false)
+    }
+
+    fun clearForm() {
+        selectedProfileId = null
+        baseUrl = ""
+        username = ""
+        password = ""
+        apiKey = ""
+    }
+
     fun selectDefaultProfile(profile: KavitaServerProfile) {
         scope.launch {
             sessionStore.setOpenByDefault(profile.id, true)
@@ -310,12 +330,8 @@ fun ServerSettingsScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clickable {
-                            selectedProfileId = null
+                            clearForm()
                             page = ServerSettingsPage.ServerSelected
-                            baseUrl = ""
-                            username = ""
-                            password = ""
-                            apiKey = ""
                             openByDefault = profiles.none { it.openByDefault }
                             serverStatus = "Not configured"
                             jwtStatus = "Logged out"
@@ -349,21 +365,12 @@ fun ServerSettingsScreen(
                             scope.launch {
                                 status = null
                                 try {
-                                    val prev = profiles.firstOrNull { it.id == selectedProfileId }?.session
-                                        ?: KavitaSession()
-                                    val saved = sessionStore.saveProfile(
-                                        selectedProfileId,
-                                        prev.copy(baseUrl = baseUrl, username = username, apiKey = apiKey),
-                                        rememberAuth = true,
-                                        openByDefault = openByDefault
-                                    )
-                                    refreshSessionState(saved.id, clearPassword = false)
+                                    saveDraft()
                                     status = StatusMessage("Saved", isError = false)
                                 } catch (t: Throwable) {
                                     status = StatusMessage("Save failed: ${t.message ?: t.toString()}", isError = true)
                                 } finally {
-                                    restoreDefaultProfile()
-                                    onActiveServerChanged()
+                                    restoreDefaultAndNotify()
                                 }
                             }
                         },
@@ -375,15 +382,7 @@ fun ServerSettingsScreen(
                             scope.launch {
                                 status = null
                                 try {
-                                    val prev = profiles.firstOrNull { it.id == selectedProfileId }?.session
-                                        ?: KavitaSession()
-                                    val saved = sessionStore.saveProfile(
-                                        selectedProfileId,
-                                        prev.copy(baseUrl = baseUrl, username = username, apiKey = apiKey),
-                                        rememberAuth = true,
-                                        openByDefault = openByDefault
-                                    )
-                                    refreshSessionState(saved.id, clearPassword = false)
+                                    saveDraft()
                                     val client = KavitaClient(ctx, sessionStore)
                                     val (api, _) = client.buildApi()
                                     api.health()
@@ -391,8 +390,7 @@ fun ServerSettingsScreen(
                                 } catch (t: Throwable) {
                                     status = StatusMessage("Health failed: ${t.message ?: t.toString()}", isError = true)
                                 } finally {
-                                    restoreDefaultProfile()
-                                    onActiveServerChanged()
+                                    restoreDefaultAndNotify()
                                 }
                             }
                         },
@@ -481,8 +479,7 @@ fun ServerSettingsScreen(
                             } catch (t: Throwable) {
                                 status = StatusMessage("Login failed: ${t.message ?: t.toString()}", isError = true)
                             } finally {
-                                restoreDefaultProfile()
-                                onActiveServerChanged()
+                                restoreDefaultAndNotify()
                             }
                         }
                     },
@@ -507,8 +504,7 @@ fun ServerSettingsScreen(
                                     password = ""
                                     apiKey = ""
                                     refreshSessionState(selectedProfileId)
-                                    restoreDefaultProfile()
-                                    onActiveServerChanged()
+                                    restoreDefaultAndNotify()
                                     status = StatusMessage("Saved auth cleared", isError = false)
                                 } catch (t: Throwable) {
                                     status = StatusMessage("Clear auth failed: ${t.message ?: t.toString()}", isError = true)
@@ -534,11 +530,7 @@ fun ServerSettingsScreen(
                                         sessionStore.setOpenByDefault(it.id, true)
                                     }
                                 }
-                                baseUrl = ""
-                                username = ""
-                                password = ""
-                                apiKey = ""
-                                selectedProfileId = null
+                                clearForm()
                                 page = ServerSettingsPage.Servers
                                 restoreDefaultProfile()
                                 selectedProfileId = profiles.firstOrNull { it.openByDefault }?.id
@@ -616,36 +608,17 @@ fun ReaderSettingsScreen(
                 style = MaterialTheme.typography.bodySmall,
                 color = Color.Gray
             )
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween)
-            ) {
-                val directions = ReaderReadingDirection.entries
-                directions.forEachIndexed { index, direction ->
-                    ToggleButton(
-                        checked = settings.reader.image.readingDirection == direction,
-                        onCheckedChange = {
-                            scope.launch { settingsStore.setReadingDirection(direction) }
-                        },
-                        modifier = Modifier
-                            .weight(1f)
-                            .semantics { role = Role.RadioButton },
-                        shapes = when (index) {
-                            0 -> ButtonGroupDefaults.connectedLeadingButtonShapes()
-                            directions.lastIndex -> ButtonGroupDefaults.connectedTrailingButtonShapes()
-                            else -> ButtonGroupDefaults.connectedMiddleButtonShapes()
-                        }
-                    ) {
-                        Text(
-                            when (direction) {
-                                ReaderReadingDirection.RightToLeft -> "RTL"
-                                ReaderReadingDirection.Vertical -> "Vertical"
-                                ReaderReadingDirection.LeftToRight -> "LTR"
-                            }
-                        )
+            ConnectedChoices(
+                values = ReaderReadingDirection.entries,
+                selected = settings.reader.image.readingDirection,
+                label = { direction ->
+                    when (direction) {
+                        ReaderReadingDirection.RightToLeft -> "RTL"
+                        ReaderReadingDirection.Vertical -> "Vertical"
+                        ReaderReadingDirection.LeftToRight -> "LTR"
                     }
                 }
-            }
+            ) { direction -> scope.launch { settingsStore.setReadingDirection(direction) } }
 
             Text("Page preloading", style = MaterialTheme.typography.titleMedium)
             Text(
@@ -669,25 +642,8 @@ fun ReaderSettingsScreen(
                     style = MaterialTheme.typography.bodySmall,
                     color = Color.Gray
                 )
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween)
-                ) {
-                    val modes = PageTransition.entries
-                    modes.forEachIndexed { index, mode ->
-                        ToggleButton(
-                            checked = settings.reader.image.pageTransition == mode,
-                            onCheckedChange = { scope.launch { settingsStore.setPageTransition(mode) } },
-                            modifier = Modifier
-                                .weight(1f)
-                                .semantics { role = Role.RadioButton },
-                            shapes = when (index) {
-                                0 -> ButtonGroupDefaults.connectedLeadingButtonShapes()
-                                modes.lastIndex -> ButtonGroupDefaults.connectedTrailingButtonShapes()
-                                else -> ButtonGroupDefaults.connectedMiddleButtonShapes()
-                            }
-                        ) { Text(mode.name) }
-                    }
+                ConnectedChoices(PageTransition.entries, settings.reader.image.pageTransition, PageTransition::name) {
+                    scope.launch { settingsStore.setPageTransition(it) }
                 }
             }
 
@@ -718,25 +674,8 @@ fun ReaderSettingsScreen(
                 style = MaterialTheme.typography.bodySmall,
                 color = Color.Gray
             )
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween)
-            ) {
-                val modes = InvertMode.entries
-                modes.forEachIndexed { index, mode ->
-                    ToggleButton(
-                        checked = settings.reader.image.invertMode == mode,
-                        onCheckedChange = { scope.launch { settingsStore.setInvertMode(mode) } },
-                        modifier = Modifier
-                            .weight(1f)
-                            .semantics { role = Role.RadioButton },
-                        shapes = when (index) {
-                            0 -> ButtonGroupDefaults.connectedLeadingButtonShapes()
-                            modes.lastIndex -> ButtonGroupDefaults.connectedTrailingButtonShapes()
-                            else -> ButtonGroupDefaults.connectedMiddleButtonShapes()
-                        }
-                    ) { Text(mode.name) }
-                }
+            ConnectedChoices(InvertMode.entries, settings.reader.image.invertMode, InvertMode::name) {
+                scope.launch { settingsStore.setInvertMode(it) }
             }
             if (settings.reader.image.invertMode == InvertMode.Smart) {
                 val threshold = settings.reader.image.invertWhiteThreshold
