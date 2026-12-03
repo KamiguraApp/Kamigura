@@ -19,6 +19,7 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import java.io.File
 import java.security.MessageDigest
+import java.util.zip.ZipEntry
 import java.util.zip.ZipFile
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
@@ -96,6 +97,9 @@ fun OfflineIssueRecord.localCoverFile(): File? =
         ?.let(::File)
         ?.takeIf { it.isFile && it.length() > 0 }
 
+private fun OfflineIssueRecord.matches(key: String, chapterId: Int): Boolean =
+    serverKey == key && this.chapterId == chapterId
+
 sealed interface OfflinePage {
     val index: Int
 
@@ -120,7 +124,14 @@ suspend fun decodeOfflinePage(
 ): Bitmap? = withContext(Dispatchers.IO) {
     when (page) {
         is OfflinePage.ArchiveEntry -> decodeArchivePage(page, targetWidth, targetHeight)
-        is OfflinePage.PdfPage -> decodePdfPage(page, targetWidth, targetHeight)
+        is OfflinePage.PdfPage -> renderPdfPage(page) { width, height ->
+            val requestedScale = maxOf(
+                targetWidth.coerceAtLeast(1).toFloat() / width,
+                targetHeight.coerceAtLeast(1).toFloat() / height,
+                1f
+            ) * 2f
+            minOf(requestedScale, 4096f / width, 4096f / height).coerceAtLeast(1f)
+        }
     }
 }
 
@@ -134,7 +145,7 @@ class OfflineIssueRepository(context: Context) {
         val key = sessionKey(session)
         return appContext.offlineIssueDataStore.data.map { preferences ->
             decode(preferences[recordsKey]).firstOrNull {
-                it.serverKey == key && it.chapterId == chapterId
+                it.matches(key, chapterId)
             }
         }
     }
@@ -365,7 +376,7 @@ class OfflineIssueRepository(context: Context) {
         val key = sessionKey(session)
         appContext.offlineIssueDataStore.edit { preferences ->
             val updated = decode(preferences[recordsKey]).mapNotNull { record ->
-                if (record.serverKey != key || record.chapterId != chapterId) return@mapNotNull record
+                if (!record.matches(key, chapterId)) return@mapNotNull record
                 val next = record.copy(
                     progressPending = if (record.localPage == expectedPage) false else record.progressPending,
                     markReadPending = if (markedRead) false else record.markReadPending,
@@ -446,7 +457,7 @@ class OfflineIssueRepository(context: Context) {
         removeFiles(record)
         appContext.offlineIssueDataStore.edit { preferences ->
             preferences[recordsKey] = encode(decode(preferences[recordsKey]).mapNotNull {
-                if (it.serverKey != key || it.chapterId != chapterId) return@mapNotNull it
+                if (!it.matches(key, chapterId)) return@mapNotNull it
                 if (it.progressPending || it.markReadPending || it.markUnreadPending) {
                     // Keep a tombstone only while remote progress still needs syncing after the archive has been deleted.
                     it.copy(
@@ -506,17 +517,14 @@ class OfflineIssueRepository(context: Context) {
         coverFile(record.serverKey, record.chapterId).delete()
     }
 
-    private fun archiveFile(key: String, chapterId: Int): File {
-        val downloads = appContext.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS)
-            ?: appContext.filesDir
-        return File(downloads, "kamigura-$key-$chapterId.zip")
-    }
+    private fun downloadDirectory(): File =
+        appContext.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: appContext.filesDir
 
-    private fun coverFile(key: String, chapterId: Int): File {
-        val downloads = appContext.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS)
-            ?: appContext.filesDir
-        return File(downloads, "kamigura-$key-$chapterId-cover.jpg")
-    }
+    private fun archiveFile(key: String, chapterId: Int): File =
+        File(downloadDirectory(), "kamigura-$key-$chapterId.zip")
+
+    private fun coverFile(key: String, chapterId: Int): File =
+        File(downloadDirectory(), "kamigura-$key-$chapterId-cover.jpg")
 
     private suspend fun createLocalCover(
         record: OfflineIssueRecord,
@@ -565,7 +573,7 @@ class OfflineIssueRepository(context: Context) {
         }
     }
 
-    private fun inspectOfflineFile(file: File, record: OfflineIssueRecord): OfflineChapter {
+    internal fun inspectOfflineFile(file: File, record: OfflineIssueRecord): OfflineChapter {
         require(file.isFile) { "Offline file is missing" }
         val signature = file.inputStream().buffered().use { input ->
             ByteArray(4).also { input.read(it) }
@@ -594,10 +602,7 @@ class OfflineIssueRepository(context: Context) {
                 .sortedWith { left, right -> compareNaturalFileNames(left.name, right.name) }
                 .toList()
             val entries = candidates.mapNotNull { entry ->
-                val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                zip.getInputStream(entry).use { BitmapFactory.decodeStream(it, null, options) }
-                val width = options.outWidth.takeIf { it > 0 } ?: return@mapNotNull null
-                val height = options.outHeight.takeIf { it > 0 } ?: return@mapNotNull null
+                val (width, height) = zip.imageBounds(entry) ?: return@mapNotNull null
                 Triple(entry, width, height)
             }
             val pages = entries.mapIndexed { index, entryInfo ->
@@ -623,17 +628,14 @@ class OfflineIssueRepository(context: Context) {
     private fun inspectImageEpub(zip: ZipFile, file: File, record: OfflineIssueRecord): OfflineChapter {
         val entries = offlineEpubImageEntries(zip)
         val dimensions = entries.mapIndexed { index, name ->
-            val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-            zip.getInputStream(zip.getEntry(name)).use { BitmapFactory.decodeStream(it, null, options) }
-            if (options.outWidth <= 0 || options.outHeight <= 0) {
-                throw UnsupportedOfflineFormatException(UnsupportedOfflineEpubMessage)
-            }
+            val (width, height) = zip.imageBounds(zip.getEntry(name))
+                ?: throw UnsupportedOfflineFormatException(UnsupportedOfflineEpubMessage)
             index to FileDimensionDto(
-                width = options.outWidth,
-                height = options.outHeight,
+                width = width,
+                height = height,
                 pageNumber = index,
                 fileName = name,
-                isWide = options.outWidth > options.outHeight
+                isWide = width > height
             )
         }.toMap()
         return OfflineChapter(
@@ -697,7 +699,7 @@ class OfflineIssueRepository(context: Context) {
     }
 
     private suspend fun current(key: String, chapterId: Int): OfflineIssueRecord? =
-        records().firstOrNull { it.serverKey == key && it.chapterId == chapterId }
+        records().firstOrNull { it.matches(key, chapterId) }
 
     private suspend fun records(): List<OfflineIssueRecord> {
         val preferences = appContext.offlineIssueDataStore.data.first()
@@ -708,7 +710,7 @@ class OfflineIssueRepository(context: Context) {
         appContext.offlineIssueDataStore.edit { preferences ->
             val records = decode(preferences[recordsKey])
             val existing = records.firstOrNull {
-                it.serverKey == record.serverKey && it.chapterId == record.chapterId
+                it.matches(record.serverKey, record.chapterId)
             }
             val latest = existing?.let {
                 record.copy(
@@ -720,7 +722,7 @@ class OfflineIssueRepository(context: Context) {
             } ?: record
             preferences[recordsKey] = encode(
                 records.filterNot {
-                    it.serverKey == record.serverKey && it.chapterId == record.chapterId
+                    it.matches(record.serverKey, record.chapterId)
                 } + latest
             )
         }
@@ -733,7 +735,7 @@ class OfflineIssueRepository(context: Context) {
     ) {
         appContext.offlineIssueDataStore.edit { preferences ->
             preferences[recordsKey] = encode(decode(preferences[recordsKey]).map { record ->
-                if (record.serverKey == key && record.chapterId == chapterId) {
+                if (record.matches(key, chapterId)) {
                     transform(record)
                 } else {
                     record
@@ -837,7 +839,18 @@ private fun decodeOfflineCoverPage(
     targetHeight: Int
 ): Bitmap? = when (page) {
     is OfflinePage.ArchiveEntry -> decodeArchivePage(page, targetWidth, targetHeight)
-    is OfflinePage.PdfPage -> decodePdfCoverPage(page, targetWidth, targetHeight)
+    is OfflinePage.PdfPage -> renderPdfPage(page) { width, height ->
+        minOf(
+            targetWidth.coerceAtLeast(1).toFloat() / width.coerceAtLeast(1),
+            targetHeight.coerceAtLeast(1).toFloat() / height.coerceAtLeast(1)
+        ).coerceAtLeast(0.01f)
+    }
+}
+
+private fun ZipFile.imageBounds(entry: ZipEntry): Pair<Int, Int>? {
+    val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    getInputStream(entry).use { BitmapFactory.decodeStream(it, null, options) }
+    return if (options.outWidth > 0 && options.outHeight > 0) options.outWidth to options.outHeight else null
 }
 
 private fun decodeArchivePage(
@@ -849,13 +862,11 @@ private fun decodeArchivePage(
     if (!archive.isFile) return null
     return ZipFile(archive).use { zip ->
         val entry = zip.getEntry(page.entryName) ?: return@use null
-        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        zip.getInputStream(entry).use { BitmapFactory.decodeStream(it, null, bounds) }
-        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return@use null
+        val (width, height) = zip.imageBounds(entry) ?: return@use null
         val options = BitmapFactory.Options().apply {
             inSampleSize = calculateInSampleSize(
-                width = bounds.outWidth,
-                height = bounds.outHeight,
+                width = width,
+                height = height,
                 targetWidth = targetWidth,
                 targetHeight = targetHeight
             )
@@ -864,10 +875,9 @@ private fun decodeArchivePage(
     }
 }
 
-private fun decodePdfPage(
+private fun renderPdfPage(
     page: OfflinePage.PdfPage,
-    targetWidth: Int,
-    targetHeight: Int
+    scaleFor: (width: Int, height: Int) -> Float
 ): Bitmap? {
     val file = File(page.pdfPath)
     if (!file.isFile) return null
@@ -875,44 +885,7 @@ private fun decodePdfPage(
         PdfRenderer(descriptor).use { renderer ->
             if (page.index !in 0 until renderer.pageCount) return null
             renderer.openPage(page.index).use { pdfPage ->
-                val requestedScale = maxOf(
-                    targetWidth.coerceAtLeast(1).toFloat() / pdfPage.width,
-                    targetHeight.coerceAtLeast(1).toFloat() / pdfPage.height,
-                    1f
-                ) * 2f
-                val scale = minOf(
-                    requestedScale,
-                    4096f / pdfPage.width,
-                    4096f / pdfPage.height
-                ).coerceAtLeast(1f)
-                val bitmap = Bitmap.createBitmap(
-                    (pdfPage.width * scale).toInt().coerceAtLeast(1),
-                    (pdfPage.height * scale).toInt().coerceAtLeast(1),
-                    Bitmap.Config.ARGB_8888
-                )
-                bitmap.eraseColor(Color.WHITE)
-                pdfPage.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
-                return bitmap
-            }
-        }
-    }
-}
-
-private fun decodePdfCoverPage(
-    page: OfflinePage.PdfPage,
-    targetWidth: Int,
-    targetHeight: Int
-): Bitmap? {
-    val file = File(page.pdfPath)
-    if (!file.isFile) return null
-    ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY).use { descriptor ->
-        PdfRenderer(descriptor).use { renderer ->
-            if (page.index !in 0 until renderer.pageCount) return null
-            renderer.openPage(page.index).use { pdfPage ->
-                val scale = minOf(
-                    targetWidth.coerceAtLeast(1).toFloat() / pdfPage.width.coerceAtLeast(1),
-                    targetHeight.coerceAtLeast(1).toFloat() / pdfPage.height.coerceAtLeast(1)
-                ).coerceAtLeast(0.01f)
+                val scale = scaleFor(pdfPage.width, pdfPage.height)
                 val bitmap = Bitmap.createBitmap(
                     (pdfPage.width * scale).toInt().coerceAtLeast(1),
                     (pdfPage.height * scale).toInt().coerceAtLeast(1),

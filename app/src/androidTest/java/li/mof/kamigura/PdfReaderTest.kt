@@ -1,6 +1,7 @@
 package li.mof.kamigura
 
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
@@ -20,6 +21,7 @@ import li.mof.kamigura.reader.ReaderScreen
 import li.mof.kamigura.download.OfflineDownloadStatus
 import li.mof.kamigura.download.OfflineIssueRepository
 import li.mof.kamigura.download.OfflinePage
+import li.mof.kamigura.download.localCoverFile
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
@@ -385,6 +387,11 @@ class PdfReaderTest {
                 val local = runBlocking { repository.localChapter(session, 1) }!!
                 assertEquals(6, local.pages.size)
                 assertTrue(local.pages.all { it is OfflinePage.PdfPage })
+                val cover = requireNotNull(local.record.localCoverFile())
+                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                BitmapFactory.decodeFile(cover.absolutePath, bounds)
+                assertEquals(600, bounds.outWidth)
+                assertEquals(900, bounds.outHeight)
                 open(server)
                 awaitRenderedPage()
                 openMenu()
