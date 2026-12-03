@@ -130,38 +130,13 @@ private fun LibraryHub(
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 items(libraries, key = { it.id }) { library ->
-                    Surface(
-                        color = KamiguraSurface,
-                        contentColor = Color.White,
-                        shape = MaterialTheme.shapes.small,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { onSelectLibrary(library) }
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(14.dp)
-                        ) {
-                            LibraryIcon(library, session)
-                            Column(Modifier.weight(1f)) {
-                                Text(
-                                    library.name,
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.SemiBold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Spacer(Modifier.height(2.dp))
-                                seriesCounts[library.id]?.let { count ->
-                                    Text(
-                                        "$count series",
-                                        color = Color(0xFFB9BDBD),
-                                        style = MaterialTheme.typography.bodySmall,
-                                        maxLines = 1
-                                    )
-                                }
-                            }
+                    HubRow(
+                        title = library.name,
+                        subtitle = seriesCounts[library.id]?.let { "$it series" },
+                        onClick = { onSelectLibrary(library) },
+                        singleLine = true,
+                        icon = { LibraryIcon(library, session) },
+                        trailing = {
                             if (isAdmin) {
                                 IconButton(
                                     onClick = { onScanLibrary(library) },
@@ -174,7 +149,7 @@ private fun LibraryHub(
                                 }
                             }
                         }
-                    }
+                    )
                 }
             }
         }
@@ -190,31 +165,22 @@ private fun LibraryIcon(library: LibraryDto, session: KavitaSession) {
         mutableStateOf(false)
     }
 
-    Surface(
-        modifier = Modifier.size(48.dp),
-        color = Color(0xFF273A32),
-        contentColor = Color(0xFFD3EEE3),
-        shape = MaterialTheme.shapes.small
-    ) {
-        Box(contentAlignment = Alignment.Center) {
-            if (!coverLoaded) {
-                Text(
-                    library.iconText(),
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold
-                )
-            }
-            if (hasRemoteCover) {
-                AsyncImage(
-                    model = libraryCoverUrl(session, library.id),
-                    contentDescription = null,
-                    modifier = Modifier.size(32.dp),
-                    contentScale = ContentScale.Fit,
-                    onSuccess = { coverLoaded = true },
-                    onError = { coverLoaded = false }
-                )
-            }
-        }
+    if (!coverLoaded) {
+        Text(
+            library.iconText(),
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.Bold
+        )
+    }
+    if (hasRemoteCover) {
+        AsyncImage(
+            model = libraryCoverUrl(session, library.id),
+            contentDescription = null,
+            modifier = Modifier.size(32.dp),
+            contentScale = ContentScale.Fit,
+            onSuccess = { coverLoaded = true },
+            onError = { coverLoaded = false }
+        )
     }
 }
 
@@ -553,13 +519,25 @@ private fun BrowseHubItem(
     icon: ImageVector,
     onClick: () -> Unit
 ) {
+    HubRow(title, subtitle, onClick, icon = {
+        Icon(imageVector = icon, contentDescription = null, modifier = Modifier.size(28.dp))
+    })
+}
+
+@Composable
+private fun HubRow(
+    title: String,
+    subtitle: String?,
+    onClick: () -> Unit,
+    singleLine: Boolean = false,
+    icon: @Composable () -> Unit,
+    trailing: @Composable () -> Unit = {}
+) {
     Surface(
         color = KamiguraSurface,
         contentColor = Color.White,
         shape = MaterialTheme.shapes.small,
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onClick)
+        modifier = Modifier.fillMaxWidth().clickable(onClick = onClick)
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
@@ -572,27 +550,27 @@ private fun BrowseHubItem(
                 contentColor = Color(0xFFD3EEE3),
                 shape = MaterialTheme.shapes.small
             ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        imageVector = icon,
-                        contentDescription = null,
-                        modifier = Modifier.size(28.dp)
-                    )
-                }
+                Box(contentAlignment = Alignment.Center) { icon() }
             }
             Column(Modifier.weight(1f)) {
                 Text(
                     text = title,
                     style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = if (singleLine) 1 else Int.MAX_VALUE,
+                    overflow = if (singleLine) TextOverflow.Ellipsis else TextOverflow.Clip
                 )
                 Spacer(Modifier.height(2.dp))
-                Text(
-                    text = subtitle,
-                    color = Color(0xFFB9BDBD),
-                    style = MaterialTheme.typography.bodySmall
-                )
+                subtitle?.let {
+                    Text(
+                        text = it,
+                        color = Color(0xFFB9BDBD),
+                        style = MaterialTheme.typography.bodySmall,
+                        maxLines = if (singleLine) 1 else Int.MAX_VALUE
+                    )
+                }
             }
+            trailing()
         }
     }
 }

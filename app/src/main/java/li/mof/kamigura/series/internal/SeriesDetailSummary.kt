@@ -65,7 +65,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import li.mof.kamigura.ChapterDto
 import li.mof.kamigura.CreateReadingListDto
@@ -83,6 +82,7 @@ import li.mof.kamigura.UpdateReadingListBySeriesDto
 import li.mof.kamigura.UpdateWantToReadDto
 import li.mof.kamigura.library.SearchSeriesTarget
 import li.mof.kamigura.normalizeKavitaBaseUrl
+import li.mof.kamigura.runCatchingCancellable
 import li.mof.kamigura.ui.KavitaCoverAspectRatio
 import li.mof.kamigura.ui.seriesCoverUrl
 import li.mof.kamigura.ui.seriesInitial
@@ -393,12 +393,24 @@ private fun SeriesReadSplitButton(
     var newReadingListTitle by remember { mutableStateOf("") }
     var actionRunning by remember { mutableStateOf(false) }
 
-    fun launchAction(block: suspend () -> Unit) {
+    fun <T> launchAction(
+        failure: String,
+        success: (T) -> String? = { null },
+        afterSuccess: () -> Unit = {},
+        onFailure: () -> Unit = {},
+        block: suspend () -> T
+    ) {
         if (actionRunning) return
         actionRunning = true
         scope.launch {
             try {
-                block()
+                runCatchingCancellable {
+                    success(block())?.let(onMessage)
+                    afterSuccess()
+                }.onFailure {
+                    onFailure()
+                    onMessage(failure)
+                }
             } finally {
                 actionRunning = false
             }
@@ -474,129 +486,86 @@ private fun SeriesReadSplitButton(
                         DropdownMenuGroup(
                             shapes = MenuDefaults.groupShape(index = 0, count = 1)
                         ) {
-                            val labels = if (showingReadingLists) {
-                                listOf("Back") + readingLists.map { list ->
-                                    list.title?.takeIf { it.isNotBlank() } ?: "Reading List ${list.id}"
-                                } + "New Reading List"
+                            val items: List<ReadMenuEntry> = if (showingReadingLists) {
+                                buildList {
+                                    add(ReadMenuEntry.Back)
+                                    readingLists.forEach { add(ReadMenuEntry.ReadingList(it)) }
+                                    add(ReadMenuEntry.NewReadingList)
+                                }
                             } else {
-                                mainMenuItems.map { it.label }
+                                mainMenuItems
                             }
 
-                            labels.forEachIndexed { index, label ->
-                                val itemShape = MenuDefaults.itemShape(
-                                    index = index,
-                                    count = labels.size
-                                ).shape
-
+                            items.forEachIndexed { index, entry ->
+                                val itemShape = MenuDefaults.itemShape(index = index, count = items.size).shape
                                 DropdownMenuItem(
-                                    text = { Text(label) },
+                                    text = { Text(entry.label) },
                                     onClick = {
-                                        if (showingReadingLists) {
-                                            if (index == 0) {
-                                                showingReadingLists = false
-                                            } else if (index == labels.lastIndex) {
+                                        when (entry) {
+                                            ReadMenuEntry.Back -> showingReadingLists = false
+                                            ReadMenuEntry.NewReadingList -> {
                                                 menuExpanded = false
                                                 showingReadingLists = false
                                                 newReadingListTitle = ""
                                                 createReadingListDialog = true
-                                            } else {
-                                                val readingList = readingLists[index - 1]
+                                            }
+                                            is ReadMenuEntry.ReadingList -> {
                                                 menuExpanded = false
                                                 showingReadingLists = false
-                                                launchAction {
-                                                    try {
-                                                        api.addSeriesToReadingList(
-                                                            UpdateReadingListBySeriesDto(
-                                                                seriesId = series.id,
-                                                                readingListId = readingList.id
-                                                            )
-                                                        )
-                                                        onMessage("Added to ${readingList.title ?: "reading list"}")
-                                                    } catch (c: CancellationException) {
-                                                        throw c
-                                                    } catch (_: Throwable) {
-                                                        onMessage("Could not update reading list")
-                                                    }
+                                                val list = entry.list
+                                                launchAction(
+                                                    failure = "Could not update reading list",
+                                                    success = { "Added to ${list.title ?: "reading list"}" }
+                                                ) {
+                                                    api.addSeriesToReadingList(UpdateReadingListBySeriesDto(series.id, list.id))
                                                 }
                                             }
-                                        } else {
-                                            when (mainMenuItems[index]) {
-                                                SeriesMenuAction.WantToRead -> {
-                                                    menuExpanded = false
-                                                    launchAction {
-                                                        try {
-                                                            api.addSeriesToWantToRead(
-                                                                UpdateWantToReadDto(listOf(series.id))
-                                                            )
-                                                            onMessage("Added to Want to Read")
-                                                        } catch (c: CancellationException) {
-                                                            throw c
-                                                        } catch (_: Throwable) {
-                                                            onMessage("Could not update Want to Read")
-                                                        }
-                                                    }
+                                            SeriesMenuAction.WantToRead -> {
+                                                menuExpanded = false
+                                                launchAction(
+                                                    failure = "Could not update Want to Read",
+                                                    success = { "Added to Want to Read" }
+                                                ) {
+                                                    api.addSeriesToWantToRead(UpdateWantToReadDto(listOf(series.id)))
                                                 }
-                                                SeriesMenuAction.AddToReadingList -> launchAction {
-                                                    try {
-                                                        readingLists = api.readingLists()
-                                                        showingReadingLists = true
-                                                    } catch (c: CancellationException) {
-                                                        throw c
-                                                    } catch (_: Throwable) {
-                                                        menuExpanded = false
-                                                        onMessage("Could not load reading lists")
-                                                    }
-                                                }
-                                                SeriesMenuAction.MarkRead -> {
-                                                    menuExpanded = false
-                                                    launchAction {
-                                                        try {
-                                                            api.markSeriesRead(MarkSeriesReadDto(seriesId = series.id))
-                                                            onMessage("Marked as read")
-                                                            onProgressChanged()
-                                                        } catch (c: CancellationException) {
-                                                            throw c
-                                                        } catch (_: Throwable) {
-                                                            onMessage("Could not mark series as read")
-                                                        }
-                                                    }
-                                                }
-                                                SeriesMenuAction.MarkUnread -> {
-                                                    menuExpanded = false
-                                                    launchAction {
-                                                        try {
-                                                            api.markSeriesUnread(MarkSeriesReadDto(seriesId = series.id))
-                                                            onMessage("Marked as unread")
-                                                            onProgressChanged()
-                                                        } catch (c: CancellationException) {
-                                                            throw c
-                                                        } catch (_: Throwable) {
-                                                            onMessage("Could not mark series as unread")
-                                                        }
-                                                    }
-                                                }
-                                                SeriesMenuAction.Refresh -> {
-                                                    menuExpanded = false
-                                                    val libraryId = series.libraryId
-                                                    if (libraryId == null) {
-                                                        onMessage("Library information is unavailable")
-                                                    } else {
-                                                        launchAction {
-                                                            val request = RefreshSeriesDto(
-                                                                libraryId = libraryId,
-                                                                seriesId = series.id
-                                                            )
-                                                            try {
-                                                                api.scanSeries(request)
-                                                                api.analyzeSeries(request)
-                                                                api.refreshSeriesMetadata(request)
-                                                                onMessage("Series refresh requested")
-                                                            } catch (c: CancellationException) {
-                                                                throw c
-                                                            } catch (_: Throwable) {
-                                                                onMessage("Could not refresh series")
-                                                            }
-                                                        }
+                                            }
+                                            SeriesMenuAction.AddToReadingList -> launchAction(
+                                                failure = "Could not load reading lists",
+                                                onFailure = { menuExpanded = false }
+                                            ) {
+                                                readingLists = api.readingLists()
+                                                showingReadingLists = true
+                                            }
+                                            SeriesMenuAction.MarkRead -> {
+                                                menuExpanded = false
+                                                launchAction(
+                                                    failure = "Could not mark series as read",
+                                                    success = { "Marked as read" },
+                                                    afterSuccess = onProgressChanged
+                                                ) { api.markSeriesRead(MarkSeriesReadDto(seriesId = series.id)) }
+                                            }
+                                            SeriesMenuAction.MarkUnread -> {
+                                                menuExpanded = false
+                                                launchAction(
+                                                    failure = "Could not mark series as unread",
+                                                    success = { "Marked as unread" },
+                                                    afterSuccess = onProgressChanged
+                                                ) { api.markSeriesUnread(MarkSeriesReadDto(seriesId = series.id)) }
+                                            }
+                                            SeriesMenuAction.Refresh -> {
+                                                menuExpanded = false
+                                                val libraryId = series.libraryId
+                                                if (libraryId == null) {
+                                                    onMessage("Library information is unavailable")
+                                                } else {
+                                                    launchAction(
+                                                        failure = "Could not refresh series",
+                                                        success = { "Series refresh requested" }
+                                                    ) {
+                                                        val request = RefreshSeriesDto(libraryId = libraryId, seriesId = series.id)
+                                                        api.scanSeries(request)
+                                                        api.analyzeSeries(request)
+                                                        api.refreshSeriesMetadata(request)
                                                     }
                                                 }
                                             }
@@ -633,25 +602,17 @@ private fun SeriesReadSplitButton(
                     enabled = !actionRunning && newReadingListTitle.trim().isNotBlank(),
                     onClick = {
                         val title = newReadingListTitle.trim()
-                        launchAction {
-                            try {
-                                val list = api.createReadingList(CreateReadingListDto(title))
-                                api.addSeriesToReadingList(
-                                    UpdateReadingListBySeriesDto(
-                                        seriesId = series.id,
-                                        readingListId = list.id
-                                    )
-                                )
-                                readingLists = (readingLists + list)
-                                    .distinctBy { it.id }
-                                    .sortedBy { it.title ?: "Reading List ${it.id}" }
-                                createReadingListDialog = false
-                                onMessage("Added to ${list.title ?: "reading list"}")
-                            } catch (c: CancellationException) {
-                                throw c
-                            } catch (_: Throwable) {
-                                onMessage("Could not create reading list")
-                            }
+                        launchAction(
+                            failure = "Could not create reading list",
+                            success = { list: ReadingListDto -> "Added to ${list.title ?: "reading list"}" }
+                        ) {
+                            val list = api.createReadingList(CreateReadingListDto(title))
+                            api.addSeriesToReadingList(UpdateReadingListBySeriesDto(series.id, list.id))
+                            readingLists = (readingLists + list)
+                                .distinctBy { it.id }
+                                .sortedBy { it.title ?: "Reading List ${it.id}" }
+                            createReadingListDialog = false
+                            list
                         }
                     }
                 ) {
@@ -670,7 +631,23 @@ private fun SeriesReadSplitButton(
     }
 }
 
-private enum class SeriesMenuAction(val label: String) {
+private sealed interface ReadMenuEntry {
+    val label: String
+
+    data object Back : ReadMenuEntry {
+        override val label = "Back"
+    }
+
+    data object NewReadingList : ReadMenuEntry {
+        override val label = "New Reading List"
+    }
+
+    data class ReadingList(val list: ReadingListDto) : ReadMenuEntry {
+        override val label = list.title?.takeIf { it.isNotBlank() } ?: "Reading List ${list.id}"
+    }
+}
+
+private enum class SeriesMenuAction(override val label: String) : ReadMenuEntry {
     WantToRead("Add to Want to Read"),
     AddToReadingList("Add to Reading List"),
     MarkRead("Mark as Read"),

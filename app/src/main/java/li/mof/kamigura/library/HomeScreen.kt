@@ -120,6 +120,7 @@ import li.mof.kamigura.download.OfflineIssueRecord
 import li.mof.kamigura.download.OfflineIssueRepository
 import li.mof.kamigura.download.localCoverFile
 import li.mof.kamigura.normalizeKavitaBaseUrl
+import li.mof.kamigura.runCatchingCancellable
 import li.mof.kamigura.series.IssueDetailSideSheet
 import li.mof.kamigura.series.chapterCoverUrl
 import li.mof.kamigura.series.internal.coverActionColor
@@ -463,20 +464,6 @@ fun LibraryScreen(
                 .navigationBarsPadding()
                 .padding(16.dp)
         )
-    }
-}
-
-/**
- * Like [runCatching] but never swallows a [CancellationException], so a cancelled coroutine
- * keeps unwinding instead of being logged and treated as a normal failure.
- */
-private inline fun <T> runCatchingCancellable(block: () -> T): Result<T> {
-    return try {
-        Result.success(block())
-    } catch (c: CancellationException) {
-        throw c
-    } catch (t: Throwable) {
-        Result.failure(t)
     }
 }
 
