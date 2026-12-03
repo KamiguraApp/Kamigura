@@ -200,6 +200,7 @@ class OfflineIssueRepository(context: Context) {
             .ifBlank { "issue-$chapterId" }
         val archive = archiveFile(key, chapterId)
         archive.delete()
+        OfflinePageIndex.delete(archive)
         coverFile(key, chapterId).delete()
         expectedBytes?.takeIf { it > 0 }?.let { bytes ->
             val available = StatFs(archive.parentFile?.absolutePath ?: appContext.filesDir.absolutePath)
@@ -306,7 +307,10 @@ class OfflineIssueRepository(context: Context) {
             val reconciled = reconcile(session, chapterId) ?: return@withContext null
             if (reconciled.status != OfflineDownloadStatus.Ready) return@withContext null
             val archive = File(reconciled.archivePath)
-            val chapter = runCatching { inspectOfflineFile(archive, reconciled) }
+            val chapter = OfflinePageIndex.read(archive, reconciled) ?: runCatching {
+                val stamp = OfflineArchiveStamp.read(archive)
+                inspectOfflineFile(archive, reconciled).also { savePageIndex(archive, stamp, it) }
+            }
                 .onFailure { KamiguraLog.w("Could not inspect local offline chapter $chapterId.", it) }
                 .getOrNull()
             if (chapter == null || chapter.pages.isEmpty()) {
@@ -481,6 +485,7 @@ class OfflineIssueRepository(context: Context) {
         return runCatching {
             val archive = File(record.archivePath)
             require(archive.isFile) { "Downloaded file was not found" }
+            val stamp = OfflineArchiveStamp.read(archive)
             val chapter = inspectOfflineFile(archive, record)
             require(chapter.pages.isNotEmpty()) { "This downloaded format is not supported for offline reading" }
             require(record.expectedPageCount <= 0 || chapter.pages.size == record.expectedPageCount) {
@@ -492,6 +497,7 @@ class OfflineIssueRepository(context: Context) {
             }.onFailure {
                 KamiguraLog.w("Could not create local cover after download for chapter ${record.chapterId}.", it)
             }.getOrNull().orEmpty()
+            savePageIndex(archive, stamp, chapter)
             update(record.copy(
                 status = OfflineDownloadStatus.Ready,
                 pageCount = chapter.pages.size,
@@ -512,9 +518,19 @@ class OfflineIssueRepository(context: Context) {
     }
 
     private fun removeFiles(record: OfflineIssueRecord) {
-        record.archivePath.takeIf { it.isNotBlank() }?.let(::File)?.delete()
+        record.archivePath.takeIf { it.isNotBlank() }?.let(::File)?.let { archive ->
+            archive.delete()
+            OfflinePageIndex.delete(archive)
+        }
         record.coverPath.takeIf { it.isNotBlank() }?.let(::File)?.delete()
         coverFile(record.serverKey, record.chapterId).delete()
+    }
+
+    private fun savePageIndex(archive: File, stamp: OfflineArchiveStamp?, chapter: OfflineChapter) {
+        if (stamp == null) return
+        runCatching { OfflinePageIndex.write(archive, stamp, chapter) }.onFailure {
+            KamiguraLog.w("Could not save offline page index for chapter ${chapter.record.chapterId}.", it)
+        }
     }
 
     private fun downloadDirectory(): File =
