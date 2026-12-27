@@ -223,10 +223,10 @@ fun AppRoot(
                     onOpenFilteredSeries = { target, id, label ->
                         nav.navigate("search-series/${target.routeValue}/$id/${Uri.encode(label)}")
                     },
-                    onSelectLibrary = { lib -> nav.navigate("series/${lib.id}/${lib.name}") },
+                    onSelectLibrary = { lib -> nav.navigate("series/${lib.id}/${Uri.encode(lib.name)}") },
                     onSelectSeries = { series ->
                         val libraryId = series.libraryId ?: 0
-                        nav.navigate("chapters/$libraryId/${series.id}/${series.name}")
+                        nav.navigate("chapters/$libraryId/${series.id}/${Uri.encode(series.name)}")
                     }
                 )
             }
@@ -279,7 +279,7 @@ fun AppRoot(
                     onBack = { nav.popBackStack() },
                     onSelectSeries = { series ->
                         val libraryId = series.libraryId ?: 0
-                        nav.navigate("chapters/$libraryId/${series.id}/${series.name}")
+                        nav.navigate("chapters/$libraryId/${series.id}/${Uri.encode(series.name)}")
                     }
                 )
             }
@@ -323,7 +323,7 @@ fun AppRoot(
                     onBack = { nav.popBackStack() },
                     onSelectSeries = { series ->
                         val libraryId = series.libraryId ?: 0
-                        nav.navigate("chapters/$libraryId/${series.id}/${series.name}")
+                        nav.navigate("chapters/$libraryId/${series.id}/${Uri.encode(series.name)}")
                     }
                 )
             }
@@ -346,7 +346,7 @@ fun AppRoot(
                         nav.navigate("libraries?search=${Uri.encode(query)}")
                     },
                     onSelect = { s ->
-                        nav.navigate("chapters/$libraryId/${s.id}/${s.name}")
+                        nav.navigate("chapters/$libraryId/${s.id}/${Uri.encode(s.name)}")
                     }
                 )
             }
