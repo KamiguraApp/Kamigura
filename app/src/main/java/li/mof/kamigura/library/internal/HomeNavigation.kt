@@ -59,6 +59,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
+import li.mof.kamigura.ChapterDto
 import li.mof.kamigura.KavitaApi
 import li.mof.kamigura.KavitaSession
 import li.mof.kamigura.LibraryDto
@@ -67,6 +68,7 @@ import li.mof.kamigura.SeriesDto
 import li.mof.kamigura.download.OfflineIssueRecord
 import li.mof.kamigura.library.HomeShelfKind
 import li.mof.kamigura.library.SearchSeriesTarget
+import li.mof.kamigura.library.rememberOnDeckSelection
 import li.mof.kamigura.ui.theme.KamiguraBackground
 import li.mof.kamigura.ui.theme.KamiguraChrome
 internal enum class HomeDestination(
@@ -115,6 +117,8 @@ internal fun HomeShell(
     onSelectLibrary: (LibraryDto) -> Unit,
     onScanLibrary: (LibraryDto) -> Unit,
     onSelectSeries: (SeriesDto) -> Unit,
+    continueReadingFromOnDeck: Boolean,
+    onContinueOnDeck: (SeriesDto, ChapterDto) -> Unit,
     onRemoveWantToRead: (List<SeriesDto>) -> Unit,
     onLoadMoreWantToRead: () -> Unit,
     onLoadAllWantToRead: suspend () -> Result<List<SeriesDto>>
@@ -131,11 +135,17 @@ internal fun HomeShell(
         )
     }
     var reselectionCount by remember { mutableIntStateOf(0) }
+    val onDeckSelection = rememberOnDeckSelection(api, continueReadingFromOnDeck)
+
+    fun selectOnDeckSeries(series: SeriesDto) {
+        onDeckSelection.open(series, onSelectSeries, onContinueOnDeck)
+    }
 
     fun selectDestination(next: HomeDestination) {
         if (next == destination) {
             reselectionCount++
         } else {
+            onDeckSelection.cancel()
             destination = next
         }
     }
@@ -190,6 +200,8 @@ internal fun HomeShell(
                         onSelectLibrary = onSelectLibrary,
                         onScanLibrary = onScanLibrary,
                         onSelectSeries = onSelectSeries,
+                        onSelectOnDeckSeries = ::selectOnDeckSeries,
+                        openingOnDeckSeriesId = onDeckSelection.openingSeriesId,
                         onOpenShelf = onOpenShelf,
                         onRemoveWantToRead = onRemoveWantToRead,
                         onLoadMoreWantToRead = onLoadMoreWantToRead,
@@ -232,6 +244,8 @@ internal fun HomeShell(
                     onSelectLibrary = onSelectLibrary,
                     onScanLibrary = onScanLibrary,
                     onSelectSeries = onSelectSeries,
+                    onSelectOnDeckSeries = ::selectOnDeckSeries,
+                    openingOnDeckSeriesId = onDeckSelection.openingSeriesId,
                     onOpenShelf = onOpenShelf,
                     onRemoveWantToRead = onRemoveWantToRead,
                     onLoadMoreWantToRead = onLoadMoreWantToRead,

@@ -23,6 +23,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -35,6 +36,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.navigation.NavController
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
@@ -95,6 +97,7 @@ fun AppRoot(
 ) {
     val nav = rememberNavController()
     val ctx = LocalContext.current
+    val settings by settingsStore.flow.collectAsState(initial = AppSettings())
 
     var sessionRevision by remember { mutableIntStateOf(0) }
     var availableUpdate by remember { mutableStateOf<AvailableUpdate?>(null) }
@@ -224,9 +227,12 @@ fun AppRoot(
                         nav.navigate("search-series/${target.routeValue}/$id/${Uri.encode(label)}")
                     },
                     onSelectLibrary = { lib -> nav.navigate("series/${lib.id}/${Uri.encode(lib.name)}") },
+                    continueReadingFromOnDeck = settings.reader.common.continueReadingFromOnDeck,
                     onSelectSeries = { series ->
-                        val libraryId = series.libraryId ?: 0
-                        nav.navigate("chapters/$libraryId/${series.id}/${Uri.encode(series.name)}")
+                        if (nav.currentBackStackEntry == backStack) nav.openSeries(series)
+                    },
+                    onContinueOnDeck = { series, chapter ->
+                        if (nav.currentBackStackEntry == backStack) nav.openSeries(series, chapter)
                     }
                 )
             }
@@ -277,9 +283,12 @@ fun AppRoot(
                     sessionStore = sessionStore,
                     shelfKind = shelfKind,
                     onBack = { nav.popBackStack() },
+                    continueReadingFromOnDeck = settings.reader.common.continueReadingFromOnDeck,
                     onSelectSeries = { series ->
-                        val libraryId = series.libraryId ?: 0
-                        nav.navigate("chapters/$libraryId/${series.id}/${Uri.encode(series.name)}")
+                        if (nav.currentBackStackEntry == backStack) nav.openSeries(series)
+                    },
+                    onContinueOnDeck = { series, chapter ->
+                        if (nav.currentBackStackEntry == backStack) nav.openSeries(series, chapter)
                     }
                 )
             }
@@ -437,6 +446,15 @@ fun AppRoot(
                 CacheSettingsScreen(onBack = { nav.popBackStack() })
             }
         }
+}
+
+private fun NavController.openSeries(series: SeriesDto, chapter: ChapterDto? = null) {
+    val libraryId = series.libraryId ?: 0
+    navigate("chapters/$libraryId/${series.id}/${Uri.encode(series.name)}")
+    if (chapter != null) {
+        // Use the normal reader entry point so it restores saved progress, including novel anchors.
+        navigate("reader/$libraryId/${series.id}/${chapter.volumeId}/${chapter.id}")
+    }
 }
 
 private fun readingListSeriesRoute(item: ReadingListItemDto): String {

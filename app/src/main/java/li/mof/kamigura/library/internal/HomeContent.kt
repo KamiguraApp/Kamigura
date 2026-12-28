@@ -273,6 +273,8 @@ internal fun HomeContent(
     onSelectLibrary: (LibraryDto) -> Unit,
     onScanLibrary: (LibraryDto) -> Unit,
     onSelectSeries: (SeriesDto) -> Unit,
+    onSelectOnDeckSeries: (SeriesDto) -> Unit,
+    openingOnDeckSeriesId: Int?,
     onOpenShelf: (HomeShelfKind) -> Unit,
     onRemoveWantToRead: (List<SeriesDto>) -> Unit,
     onLoadMoreWantToRead: () -> Unit,
@@ -339,7 +341,14 @@ internal fun HomeContent(
                             verticalArrangement = Arrangement.spacedBy(22.dp)
                         ) {
                             item {
-                                HomeShelf(HomeShelfKind.OnDeck, onDeck, session, onOpenShelf, onSelectSeries)
+                                HomeShelf(
+                                    HomeShelfKind.OnDeck,
+                                    onDeck,
+                                    session,
+                                    onOpenShelf,
+                                    onSelectOnDeckSeries,
+                                    openingSeriesId = openingOnDeckSeriesId
+                                )
                             }
                             item {
                                 HomeShelf(
@@ -787,7 +796,8 @@ private fun HomeShelf(
     series: List<SeriesDto>,
     session: KavitaSession,
     onOpenShelf: (HomeShelfKind) -> Unit,
-    onSelectSeries: (SeriesDto) -> Unit
+    onSelectSeries: (SeriesDto) -> Unit,
+    openingSeriesId: Int? = null
 ) {
     Column {
         Row(
@@ -831,6 +841,7 @@ private fun HomeShelf(
                         session = session,
                         shape = cardShape,
                         coverFillsHeight = true,
+                        opening = item.id == openingSeriesId,
                         modifier = Modifier
                             .width(SeriesShelfItemWidth)
                             .height(shelfHeight)

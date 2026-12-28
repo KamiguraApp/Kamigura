@@ -168,7 +168,9 @@ fun LibraryScreen(
     onOpenDownloaded: () -> Unit,
     onOpenFilteredSeries: (SearchSeriesTarget, Int, String) -> Unit,
     onSelectLibrary: (LibraryDto) -> Unit,
-    onSelectSeries: (SeriesDto) -> Unit
+    continueReadingFromOnDeck: Boolean,
+    onSelectSeries: (SeriesDto) -> Unit,
+    onContinueOnDeck: (SeriesDto, ChapterDto) -> Unit
 ) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -453,6 +455,8 @@ fun LibraryScreen(
             onSelectLibrary = onSelectLibrary,
             onScanLibrary = ::scanLibrary,
             onSelectSeries = onSelectSeries,
+            continueReadingFromOnDeck = continueReadingFromOnDeck,
+            onContinueOnDeck = onContinueOnDeck,
             onRemoveWantToRead = ::removeFromWantToRead,
             onLoadMoreWantToRead = { scope.launch { loadNextWantToReadPage() } },
             onLoadAllWantToRead = ::loadAllWantToRead

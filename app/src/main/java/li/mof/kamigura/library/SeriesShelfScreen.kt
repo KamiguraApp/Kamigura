@@ -135,7 +135,9 @@ internal fun SeriesShelfScreen(
     sessionStore: KavitaSessionStore,
     shelfKind: HomeShelfKind,
     onBack: () -> Unit,
-    onSelectSeries: (SeriesDto) -> Unit
+    continueReadingFromOnDeck: Boolean,
+    onSelectSeries: (SeriesDto) -> Unit,
+    onContinueOnDeck: (SeriesDto, ChapterDto) -> Unit
 ) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -143,6 +145,7 @@ internal fun SeriesShelfScreen(
     var series by remember { mutableStateOf<List<SeriesDto>>(emptyList()) }
     var session by remember { mutableStateOf(KavitaSession()) }
     var api by remember { mutableStateOf<KavitaApi?>(null) }
+    val onDeckSelection = rememberOnDeckSelection(api, shelfKind == HomeShelfKind.OnDeck && continueReadingFromOnDeck)
     var loading by remember { mutableStateOf(true) }
     var error by remember { mutableStateOf<String?>(null) }
     var retryKey by remember { mutableIntStateOf(0) }
@@ -245,9 +248,10 @@ internal fun SeriesShelfScreen(
                     SeriesPosterCard(
                         series = item,
                         session = session,
+                        opening = item.id == onDeckSelection.openingSeriesId,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clickable { onSelectSeries(item) }
+                            .clickable { onDeckSelection.open(item, onSelectSeries, onContinueOnDeck) }
                     )
                 }
             }

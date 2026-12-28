@@ -39,7 +39,8 @@ data class NovelFont(val id: String? = null, val name: String? = null)
 data class CommonReaderSettings(
     val keepScreenOn: Boolean = true,
     val turnPagesWithVolumeKeys: Boolean = false,
-    val usePurePageBackgroundColors: Boolean = false
+    val usePurePageBackgroundColors: Boolean = false,
+    val continueReadingFromOnDeck: Boolean = false
 )
 data class NovelSettings(
     val background: PageBackground = PageBackground.Paper,
@@ -131,13 +132,15 @@ class AppSettingsStore(private val context: Context) {
     private val KEY_SHOW_SPREAD_SHIFT_BUTTONS = booleanPreferencesKey("reader_show_spread_shift_buttons")
     private val KEY_KEEP_SCREEN_ON = booleanPreferencesKey("reader_keep_screen_on")
     private val KEY_VOLUME_KEYS = booleanPreferencesKey("reader_turn_pages_with_volume_keys")
+    private val KEY_CONTINUE_ON_DECK = booleanPreferencesKey("reader_continue_on_deck")
 
     val flow: Flow<AppSettings> = context.settingsDataStore.data.map { prefs ->
         AppSettings(
             reader = ReaderSettings(common = CommonReaderSettings(
                 keepScreenOn = prefs[KEY_KEEP_SCREEN_ON] ?: true,
                 turnPagesWithVolumeKeys = prefs[KEY_VOLUME_KEYS] ?: false,
-                usePurePageBackgroundColors = prefs[KEY_USE_PURE_PAGE_BACKGROUND_COLORS] ?: false
+                usePurePageBackgroundColors = prefs[KEY_USE_PURE_PAGE_BACKGROUND_COLORS] ?: false,
+                continueReadingFromOnDeck = prefs[KEY_CONTINUE_ON_DECK] ?: false
             ), novel = NovelSettings(
                 background = enumValue(prefs[NovelBackgroundKey], PageBackground.Paper),
                 writingStyle = enumValue(prefs[KEY_NOVEL_WRITING], NovelWritingStyle.Horizontal),
@@ -238,6 +241,10 @@ class AppSettingsStore(private val context: Context) {
 
     suspend fun setKeepScreenOn(value: Boolean) {
         context.settingsDataStore.edit { it[KEY_KEEP_SCREEN_ON] = value }
+    }
+
+    suspend fun setContinueReadingFromOnDeck(value: Boolean) {
+        context.settingsDataStore.edit { it[KEY_CONTINUE_ON_DECK] = value }
     }
 
     suspend fun setTurnPagesWithVolumeKeys(value: Boolean) {

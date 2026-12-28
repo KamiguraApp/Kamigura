@@ -49,6 +49,8 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -200,7 +202,8 @@ internal fun SeriesPosterCard(
     session: KavitaSession,
     modifier: Modifier = Modifier,
     shape: Shape = MaterialTheme.shapes.small,
-    coverFillsHeight: Boolean = false
+    coverFillsHeight: Boolean = false,
+    opening: Boolean = false
 ) {
     val progress = series.readingProgress()
     Card(
@@ -232,6 +235,20 @@ internal fun SeriesPosterCard(
                     )
                 } else {
                     SeriesCoverPlaceholder(seriesName = series.name)
+                }
+                if (opening) {
+                    Box(
+                        modifier = Modifier.matchParentSize().background(Color.Black.copy(alpha = 0.48f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(32.dp).semantics {
+                                contentDescription = "Looking up reading progress"
+                            },
+                            color = Color.White,
+                            strokeWidth = 3.dp
+                        )
+                    }
                 }
             }
             Box(

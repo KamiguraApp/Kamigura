@@ -515,7 +515,8 @@ internal class ReaderServer(
     private val chapterFinished: () -> Boolean = { false },
     private val widePages: Set<Int> = emptySet(),
     bookmarkHandler: ((String, Uri, String) -> Pair<Int, String>)? = null,
-    imageBodyGate: (Int) -> CountDownLatch? = { null }
+    imageBodyGate: (Int) -> CountDownLatch? = { null },
+    responseOverride: (Uri) -> Pair<Int, String>? = { null }
 ) : AutoCloseable {
     private val socket = ServerSocket(0)
     private val workers = Executors.newCachedThreadPool()
@@ -581,7 +582,7 @@ internal class ReaderServer(
                             bookPageResponse?.invoke(uri.pathSegments[2].toInt(), uri.getQueryParameter("page")?.toInt() ?: 0) else null
                         val bookmarks = if (uri.path in listOf("/api/Reader/all-bookmarks", "/api/Reader/unbookmark"))
                             bookmarkHandler?.invoke(request.substringBefore(' '), uri, String(requestBody)) else null
-                        val custom = personal ?: contents ?: book ?: bookmarks
+                        val custom = responseOverride(uri) ?: personal ?: contents ?: book ?: bookmarks
                         val json = custom?.second ?: when (uri.path) {
                             "/api/Series/1" -> """{"id":1,"name":"Test book","format":$format}"""
                             "/api/Series/volumes" -> if (chapterFinished())

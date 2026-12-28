@@ -600,6 +600,12 @@ fun ReaderSettingsScreen(
                 checked = settings.reader.common.usePurePageBackgroundColors,
                 onToggle = { enabled -> scope.launch { settingsStore.setUsePurePageBackgroundColors(enabled) } }
             )
+            SettingRow(
+                title = "Continue reading from On Deck",
+                desc = "Opens the reader at your saved position when you tap an On Deck cover.",
+                checked = settings.reader.common.continueReadingFromOnDeck,
+                onToggle = { enabled -> scope.launch { settingsStore.setContinueReadingFromOnDeck(enabled) } }
+            )
             Text("Image reader", style = MaterialTheme.typography.titleLarge)
 
             Text("Reading direction", style = MaterialTheme.typography.titleMedium)
